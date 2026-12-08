@@ -1,7 +1,7 @@
 name: jarvis
 description: "JARVIS - telefon ve bilgisayar için kişisel yapay zeka asistanı"
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.2.1+3
 
 environment:
   sdk: ^3.5.0

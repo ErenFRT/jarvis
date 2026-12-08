@@ -54,6 +54,12 @@ jobs:
         run: flutter create --org com.tuncerstudio --project-name jarvis --platforms=windows .
       - run: flutter pub get
       - run: flutter build windows --release
+      - name: Visual C++ çalışma dosyalarını ekle
+        shell: pwsh
+        run: |
+          foreach ($dll in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$dll" build/windows/x64/runner/Release/ -ErrorAction Stop
+          }
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Jarvis-windows.zip

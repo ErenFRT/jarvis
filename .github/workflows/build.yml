@@ -64,9 +64,30 @@ jobs:
       - name: Visual C++ çalışma dosyalarını ekle
         shell: pwsh
         run: |
-          foreach ($dll in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
-            Copy-Item "$env:WINDIR\System32\$dll" build/windows/x64/runner/Release/ -ErrorAction Stop
+          $rel = "build/windows/x64/runner/Release"
+          $names = @('msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','msvcp140_atomic_wait.dll',
+                     'msvcp140_codecvt_ids.dll','vcruntime140.dll','vcruntime140_1.dll',
+                     'concrt140.dll','vcomp140.dll')
+          foreach ($n in $names) {
+            $p = Join-Path "$env:WINDIR\System32" $n
+            if (Test-Path $p) { Copy-Item $p $rel -Force; Write-Host "eklendi: $n" }
           }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find "**\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if ($dumpbin) {
+            Get-ChildItem $rel -Include *.dll,*.exe -Recurse | ForEach-Object {
+              Write-Host "== $($_.Name)"
+              & $dumpbin /dependents $_.FullName | Select-String '\.dll' | ForEach-Object { Write-Host "   $($_.Line.Trim())" }
+            }
+          }
+      - name: Açılış testi (20 sn açık kalmalı)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "build/windows/x64/runner/Release/jarvis.exe" -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { Write-Host "UYGULAMA KAPANDI, çıkış kodu: $($p.ExitCode)"; exit 1 }
+          Write-Host "Uygulama açık, sorun yok."
+          Stop-Process -Id $p.Id -Force
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Jarvis-windows.zip

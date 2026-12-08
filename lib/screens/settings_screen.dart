@@ -322,7 +322,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton(
                 onPressed: () =>
                     launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
-                child: const Text('Jarvis v0.3.2 · Güncellemeleri GitHub\'da gör'),
+                child: const Text('Jarvis v0.3.3 · Güncellemeleri GitHub\'da gör'),
               ),
             ),
           ],

@@ -205,6 +205,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: c.bargeIn,
               onChanged: (v) => c.setBargeIn(v),
             ),
+            Row(
+              children: [
+                const Expanded(child: Text('Mikrofon ayarı')),
+                DropdownButton<int>(
+                  value: c.micMode.clamp(0, 2),
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('1 · 16 kHz (varsayılan)')),
+                    DropdownMenuItem(value: 1, child: Text('2 · 48 kHz (uyumlu)')),
+                    DropdownMenuItem(value: 2, child: Text('3 · 44.1 kHz (uyumlu)')),
+                  ],
+                  onChanged: (v) => c.setMicMode(v ?? 0),
+                ),
+              ],
+            ),
+            if (c.lastCrash != null)
+              Text('Son çökme: ${c.lastCrash}',
+                  style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
             const _Header('Sen'),
             TextField(
               controller: _name,
@@ -294,7 +311,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton(
                 onPressed: () =>
                     launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
-                child: const Text('Jarvis v0.3.0 · Güncellemeleri GitHub\'da gör'),
+                child: const Text('Jarvis v0.3.1 · Güncellemeleri GitHub\'da gör'),
               ),
             ),
           ],

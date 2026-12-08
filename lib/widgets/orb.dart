@@ -41,8 +41,17 @@ class JarvisOrb extends StatefulWidget {
   final LiveSession? session;
   final VoidCallback onTap;
   final double size;
+  final bool sleeping;
+  final bool muted;
 
-  const JarvisOrb({super.key, required this.session, required this.onTap, required this.size});
+  const JarvisOrb({
+    super.key,
+    required this.session,
+    required this.onTap,
+    required this.size,
+    this.sleeping = false,
+    this.muted = false,
+  });
 
   @override
   State<JarvisOrb> createState() => _JarvisOrbState();
@@ -70,6 +79,9 @@ class _JarvisOrbState extends State<JarvisOrb> with SingleTickerProviderStateMix
           builder: (context, _) {
             final st = s?.state;
             final active = s != null && st != LiveState.error && st != LiveState.idle;
+            var color = orbColor(st);
+            if (widget.sleeping) color = const Color(0xFF34404F);
+            if (widget.muted && st == LiveState.listening) color = const Color(0xFF8A94A6);
             return SizedBox(
               width: widget.size,
               height: widget.size,
@@ -77,8 +89,8 @@ class _JarvisOrbState extends State<JarvisOrb> with SingleTickerProviderStateMix
                 painter: _OrbPainter(
                   t: _ac.value,
                   level: s?.level ?? 0,
-                  color: orbColor(st),
-                  active: active,
+                  color: color,
+                  active: active && !widget.sleeping,
                 ),
               ),
             );

@@ -147,6 +147,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ],
               ),
               actions: [
+                IconButton(
+                  tooltip: c.live == null
+                      ? 'Mikrofonu aç (sesli sohbet)'
+                      : (c.micMuted ? 'Mikrofonu aç' : 'Mikrofonu kapat'),
+                  icon: Icon(
+                    c.live != null && !c.micMuted ? Icons.mic : Icons.mic_off,
+                    color: c.live != null && !c.micMuted ? const Color(0xFF3DDC97) : null,
+                  ),
+                  onPressed: c.toggleMic,
+                ),
+                IconButton(
+                  tooltip: c.sleeping ? 'Jarvis\'i uyandır' : 'Jarvis\'i uyut',
+                  icon: Icon(c.sleeping ? Icons.wb_sunny_outlined : Icons.bedtime_outlined),
+                  onPressed: c.toggleSleep,
+                ),
                 if (!wide)
                   Builder(
                     builder: (ctx) => IconButton(
@@ -238,9 +253,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ],
               ),
             ),
-          JarvisOrb(session: s, onTap: c.toggleLive, size: orbSize),
+          JarvisOrb(
+            session: s,
+            onTap: c.toggleLive,
+            size: orbSize,
+            sleeping: c.sleeping,
+            muted: c.micMuted,
+          ),
           const SizedBox(height: 6),
-          _LiveCaption(session: s),
+          _LiveCaption(session: s, sleeping: c.sleeping, muted: c.micMuted),
           const SizedBox(height: 8),
           Expanded(child: _chat()),
           if (c.busy && c.streamingText.isEmpty)
@@ -298,7 +319,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
           child: Row(
             children: [
-              IconButton.filledTonal(
+              IconButton(
                 tooltip: c.isDesktop ? 'Sesli sohbet' : 'Konuş',
                 onPressed: _mic,
                 icon: Icon(_listening || c.live != null ? Icons.stop : Icons.mic),
@@ -316,23 +337,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onSubmitted: (_) => _send(),
                   decoration: InputDecoration(
                     hintText: _listening ? 'Dinliyorum…' : "Jarvis'e yaz…",
+                    hintStyle: const TextStyle(color: Colors.white30),
                     filled: true,
-                    fillColor: const Color(0xAA0B1322),
+                    fillColor: const Color(0x14FFFFFF),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0x3300D1FF)),
+                      borderSide: const BorderSide(color: Color(0x1F00D1FF)),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0x3300D1FF)),
+                      borderSide: const BorderSide(color: Color(0x1F00D1FF)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      borderSide: const BorderSide(color: Color(0x6600D1FF)),
                     ),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton.filled(
+              IconButton(
                 tooltip: 'Gönder',
+                color: jarvisCyanColor,
                 onPressed: c.busy ? null : _send,
                 icon: const Icon(Icons.arrow_upward),
               ),
@@ -347,11 +374,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 /// Kürenin altındaki durum yazısı ve canlı konuşma metni.
 class _LiveCaption extends StatelessWidget {
   final LiveSession? session;
-  const _LiveCaption({required this.session});
+  final bool sleeping;
+  final bool muted;
+  const _LiveCaption({required this.session, required this.sleeping, required this.muted});
 
   @override
   Widget build(BuildContext context) {
     final s = session;
+    if (sleeping) {
+      return const Text('UYKUDA · UYANDIRMAK İÇİN DOKUN',
+          style: TextStyle(letterSpacing: 3, fontSize: 12, color: Colors.white38));
+    }
     if (s == null) {
       return Text(orbStatus(null),
           style: const TextStyle(letterSpacing: 3, fontSize: 12, color: Colors.white54));
@@ -364,7 +397,10 @@ class _LiveCaption extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
             children: [
-              Text(orbStatus(s.state),
+              Text(
+                  muted && s.state == LiveState.listening
+                      ? 'MİKROFON KAPALI'
+                      : orbStatus(s.state),
                   style: TextStyle(letterSpacing: 3, fontSize: 12, color: color)),
               if (s.state == LiveState.error && s.error.isNotEmpty)
                 Padding(

@@ -57,6 +57,9 @@ class JarvisController extends ChangeNotifier {
   // Canlı sohbet
   LiveSession? live;
   LiveState? _lastLiveState;
+  bool sleeping = false;
+  bool micMuted = false;
+  String? lastCrash; // önceki açılışta sesli sohbet hangi adımda çöktü
 
   bool get linked => isDesktop ? (host?.clientCount ?? 0) > 0 : (client?.connected ?? false);
   List<MemoryItem> get activeMemory => memory.where((m) => !m.deleted).toList();
@@ -93,6 +96,29 @@ class JarvisController extends ChangeNotifier {
     }
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     refreshWeather();
+    _checkPreviousCrash();
+    notifyListeners();
+  }
+
+  int get micMode => _store.getInt('mic_mode');
+
+  /// Önceki açılışta sesli sohbet çöktüyse kullanıcıya söyler ve gerekirse mikrofon ayarını değiştirir.
+  void _checkPreviousCrash() {
+    final step = CrashGuard.pending();
+    CrashGuard.clear();
+    if (step == null || step.isEmpty || step == 'Sohbet sırasında') return;
+    lastCrash = step;
+    var msg = 'Önceki denemede sesli sohbet "$step" aşamasında kapandı.';
+    if (step.startsWith('Mikrofon')) {
+      final next = (micMode + 1) % micModes.length;
+      _store.setInt('mic_mode', next);
+      msg += ' Bu sefer farklı bir mikrofon ayarı (ayar ${next + 1}) deneyeceğim.';
+    }
+    Future<void>.delayed(const Duration(seconds: 1), () => _notice(msg));
+  }
+
+  Future<void> setMicMode(int m) async {
+    await _store.setInt('mic_mode', m);
     notifyListeners();
   }
 
@@ -130,7 +156,7 @@ class JarvisController extends ChangeNotifier {
 
   void _alert(String text) {
     _notice(text);
-    if (live == null) _enqueueSpeech(text);
+    if (live == null && !sleeping) _enqueueSpeech(text);
   }
 
   String startTimer(int seconds, [String label = '']) {
@@ -602,8 +628,39 @@ class JarvisController extends ChangeNotifier {
     return null;
   }
 
+  /// Uyku modu: dinlemeyi ve konuşmayı durdurur. Küreye dokununca uyanır.
+  Future<void> toggleSleep() async {
+    if (sleeping) {
+      sleeping = false;
+      notifyListeners();
+      await toggleLive();
+      return;
+    }
+    sleeping = true;
+    await stopLive();
+    await stopSpeaking();
+    notifyListeners();
+  }
+
+  /// Mikrofonu açar/kapatır. Sesli sohbet kapalıysa açar.
+  Future<void> toggleMic() async {
+    if (live == null) {
+      micMuted = false;
+      await toggleLive();
+      return;
+    }
+    micMuted = !micMuted;
+    live?.micMuted = micMuted;
+    if (micMuted) live?.level = 0;
+    notifyListeners();
+  }
+
   /// Küreye dokununca: sesli sohbeti başlatır / durdurur.
   Future<void> toggleLive() async {
+    if (sleeping) {
+      sleeping = false;
+      notifyListeners();
+    }
     final cur = live;
     if (cur != null) {
       final retry = cur.state == LiveState.error || cur.state == LiveState.idle;
@@ -617,6 +674,7 @@ class JarvisController extends ChangeNotifier {
     }
     await stopSpeaking();
     final s = _createLiveSession();
+    s.micMuted = micMuted;
     live = s;
     _lastLiveState = null;
     s.addListener(_onLiveChanged);
@@ -714,6 +772,7 @@ class JarvisController extends ChangeNotifier {
       systemPrompt: _systemPrompt(live: true),
       functionDeclarations: _liveFunctions(),
       bargeIn: bargeIn,
+      micMode: micMode,
       onTool: (name, args) => _executeAction({...args, 'type': name}),
       onTurn: (user, jarvis) {
         if (user.isNotEmpty) _addMessage(ChatMessage.create('user', user, deviceName));

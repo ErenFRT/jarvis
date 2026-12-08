@@ -10,6 +10,41 @@ import 'package:record/record.dart';
 
 enum LiveState { idle, connecting, listening, speaking, error }
 
+/// Yerel ses bileşenleri (mikrofon/hoparlör) uygulamayı çökertirse, hangi adımda
+/// çöktüğünü bir sonraki açılışta bilmek için adımları diske yazar.
+class CrashGuard {
+  static File get _f => File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}jarvis_live_step.txt');
+
+  static void mark(String step) {
+    try {
+      _f.writeAsStringSync(step, flush: true);
+    } catch (_) {}
+  }
+
+  static void clear() {
+    try {
+      if (_f.existsSync()) _f.deleteSync();
+    } catch (_) {}
+  }
+
+  static String? pending() {
+    try {
+      return _f.existsSync() ? _f.readAsStringSync().trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Mikrofon ayarları: 0 = doğrudan 16 kHz mono; 1 = 48 kHz stereo + kendi dönüşümümüz;
+/// 2 = 44.1 kHz stereo + kendi dönüşümümüz.
+const micModes = [
+  (rate: 16000, ch: 1),
+  (rate: 48000, ch: 2),
+  (rate: 44100, ch: 2),
+];
+
 typedef LiveToolHandler = Future<String> Function(String name, Map<String, dynamic> args);
 
 const _liveEndpoint =
@@ -29,6 +64,10 @@ class LiveSession extends ChangeNotifier {
   /// true: Jarvis konuşurken sözünü kesebilirsin (yankı engelleme gerekir).
   /// false: Jarvis konuşurken mikrofon gönderilmez (hoparlörlü bilgisayarda daha güvenli).
   final bool bargeIn;
+  final int micMode;
+
+  /// Mikrofon kapalıyken ses gönderilmez (oturum açık kalır).
+  bool micMuted = false;
 
   LiveSession({
     required this.apiKey,
@@ -39,6 +78,7 @@ class LiveSession extends ChangeNotifier {
     required this.onTool,
     required this.onTurn,
     required this.bargeIn,
+    this.micMode = 0,
   });
 
   LiveState state = LiveState.idle;
@@ -84,6 +124,7 @@ class LiveSession extends ChangeNotifier {
     _set(LiveState.connecting);
     try {
       if (!SoLoud.instance.isInitialized) {
+        CrashGuard.mark('Hoparlör (ses çıkışı) başlatılırken');
         await SoLoud.instance.init();
       }
     } catch (e) {
@@ -314,22 +355,35 @@ class LiveSession extends ChangeNotifier {
 
   // ---------------- Mikrofon ----------------
 
+  bool _micOk = false;
+  bool _playedOnce = false;
+  Uint8List _carry = Uint8List(0);
+
   Future<void> _startMic() async {
-    final stream = await _rec.startStream(const RecordConfig(
+    final mode = micModes[micMode.clamp(0, micModes.length - 1)];
+    final android = Platform.isAndroid;
+    CrashGuard.mark('Mikrofon başlatılırken (ayar ${micMode + 1})');
+    final stream = await _rec.startStream(RecordConfig(
       encoder: AudioEncoder.pcm16bits,
-      sampleRate: 16000,
-      numChannels: 1,
-      echoCancel: true,
-      noiseSuppress: true,
-      autoGain: true,
-      androidConfig: AndroidRecordConfig(
+      sampleRate: mode.rate,
+      numChannels: mode.ch,
+      echoCancel: android,
+      noiseSuppress: android,
+      autoGain: android,
+      androidConfig: const AndroidRecordConfig(
         audioSource: AndroidAudioSource.voiceCommunication,
         audioManagerMode: AudioManagerMode.modeInCommunication,
         speakerphone: true,
       ),
     ));
-    _micSub = stream.listen((chunk) {
-      if (_ws == null || !_setupDone || chunk.isEmpty) return;
+    CrashGuard.mark('Mikrofondan ilk ses beklenirken (ayar ${micMode + 1})');
+    _micSub = stream.listen((raw) {
+      if (!_micOk) {
+        _micOk = true;
+        CrashGuard.mark('Sohbet sırasında');
+      }
+      final chunk = (mode.rate == 16000 && mode.ch == 1) ? raw : _toMono16k(raw, mode.rate, mode.ch);
+      if (_ws == null || !_setupDone || chunk.isEmpty || micMuted) return;
       final speaking = _now < _speakingUntil + 300;
       if (!speaking) {
         final l = _rms(chunk);
@@ -369,6 +423,7 @@ class LiveSession extends ChangeNotifier {
     try {
       var src = _src;
       if (src == null) {
+        if (!_playedOnce) CrashGuard.mark("Jarvis'in sesi çalınmaya başlarken");
         src = SoLoud.instance.setBufferStream(
           sampleRate: 24000,
           channels: Channels.mono,
@@ -379,6 +434,10 @@ class LiveSession extends ChangeNotifier {
         _src = src;
         SoLoud.instance.addAudioDataStream(src, pcm);
         _handle = SoLoud.instance.play(src);
+        if (!_playedOnce) {
+          _playedOnce = true;
+          CrashGuard.mark('Sohbet sırasında');
+        }
       } else {
         SoLoud.instance.addAudioDataStream(src, pcm);
       }
@@ -399,6 +458,41 @@ class LiveSession extends ChangeNotifier {
     try {
       if (s != null) await SoLoud.instance.disposeSource(s);
     } catch (_) {}
+  }
+
+  /// Çok kanallı / yüksek örnekleme hızlı PCM'i 16 kHz monoya çevirir.
+  Uint8List _toMono16k(Uint8List input, int rate, int ch) {
+    final frameBytes = 2 * ch;
+    Uint8List b;
+    if (_carry.isNotEmpty) {
+      b = Uint8List(_carry.length + input.length)
+        ..setAll(0, _carry)
+        ..setAll(_carry.length, input);
+    } else {
+      b = input;
+    }
+    final frames = b.length ~/ frameBytes;
+    final used = frames * frameBytes;
+    _carry = used < b.length ? Uint8List.fromList(b.sublist(used)) : Uint8List(0);
+    if (frames == 0) return Uint8List(0);
+    final inBd = ByteData.sublistView(b, 0, used);
+    final ratio = rate / 16000;
+    final outN = (frames / ratio).floor();
+    final out = ByteData(outN * 2);
+    for (var i = 0; i < outN; i++) {
+      final start = (i * ratio).floor();
+      final end = min(frames, max(start + 1, ((i + 1) * ratio).floor()));
+      var sum = 0;
+      var cnt = 0;
+      for (var f = start; f < end; f++) {
+        for (var c = 0; c < ch; c++) {
+          sum += inBd.getInt16((f * ch + c) * 2, Endian.little);
+          cnt++;
+        }
+      }
+      out.setInt16(i * 2, cnt == 0 ? 0 : sum ~/ cnt, Endian.little);
+    }
+    return out.buffer.asUint8List();
   }
 
   double _rms(Uint8List b) {
@@ -438,12 +532,14 @@ class LiveSession extends ChangeNotifier {
   Future<void> _fail(String msg) async {
     error = msg;
     await _cleanup();
+    CrashGuard.clear();
     state = LiveState.error;
     _notify();
   }
 
   Future<void> stop() async {
     await _cleanup();
+    CrashGuard.clear();
     state = LiveState.idle;
     _notify();
   }

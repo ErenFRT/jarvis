@@ -24,6 +24,7 @@ ayarlar, API anahtarı, sohbet geçmişi ve Jarvis'in hafızası ortak olur, cih
 
 API anahtarın sadece senin cihazlarında saklanır; bize ya da başka bir sunucuya gönderilmez.
 Yapay zekaya istekler doğrudan senin anahtarınla sağlayıcıya gider.
+Ayrıntılar: [Gizlilik Politikası / Privacy Policy](PRIVACY.md)
 
 ## Neler yapabiliyor (v0.1)
 

@@ -23,6 +23,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _liveKey;
   late final TextEditingController _liveModel;
   late final TextEditingController _city;
+  late final TextEditingController _ics;
+  final _cName = TextEditingController();
+  final _cPhone = TextEditingController();
+  late String _calProvider;
   late String _voice;
   bool _showKey = false;
 
@@ -51,6 +55,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _liveKey = TextEditingController(text: s.liveKey);
     _liveModel = TextEditingController(text: s.liveModel);
     _city = TextEditingController(text: s.city);
+    _ics = TextEditingController(text: s.icsUrl);
+    _calProvider = s.calendarProvider == 'outlook' ? 'outlook' : 'google';
     _voice = _voices.containsKey(s.voice) ? s.voice : 'Charon';
   }
 
@@ -62,6 +68,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _liveKey.dispose();
     _liveModel.dispose();
     _city.dispose();
+    _ics.dispose();
+    _cName.dispose();
+    _cPhone.dispose();
     super.dispose();
   }
 
@@ -77,6 +86,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       liveModel: lm.isEmpty ? Settings.defaultLiveModel : lm,
       voice: _voice,
       city: _city.text.trim().isEmpty ? Settings.defaultCity : _city.text.trim(),
+      icsUrl: _ics.text.trim(),
+      calendarProvider: _calProvider,
     ));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -208,6 +219,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              title: const Text('"Jarvis" deyince cevap ver (bekleme modu)'),
+              subtitle: const Text(
+                'Mikrofon açık kalır ama Jarvis sadece adını duyunca konuşur. Sessizken ses gönderilmez. (Sadece bu cihaz için)',
+                style: TextStyle(fontSize: 12),
+              ),
+              value: c.wakeMode,
+              onChanged: (v) => c.setWakeMode(v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: const Text('Açılışta otomatik dinle'),
               subtitle: const Text(
                 'Jarvis açılınca mikrofon kendiliğinden açılır ve seni selamlar. (Sadece bu cihaz için)',
@@ -298,6 +319,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: _speak,
               onChanged: (v) => setState(() => _speak = v),
             ),
+            const _Header('Takvim'),
+            Row(
+              children: [
+                const Text('Takvim:  '),
+                DropdownButton<String>(
+                  value: _calProvider,
+                  items: const [
+                    DropdownMenuItem(value: 'google', child: Text('Google Takvim')),
+                    DropdownMenuItem(value: 'outlook', child: Text('Outlook')),
+                  ],
+                  onChanged: (v) => setState(() => _calProvider = v ?? 'google'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _ics,
+              decoration: const InputDecoration(
+                labelText: 'Takvimin gizli iCal adresi (.ics)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _calProvider == 'google'
+                  ? 'Google Takvim > Ayarlar > takvimin adı > "iCal biçimindeki gizli adres". Etkinlik eklerken Google Takvim hazır açılır.'
+                  : 'Outlook.com > Ayarlar > Takvim > Paylaşılan takvimler > Takvim yayımla > ICS bağlantısı. Etkinlik eklerken Outlook hazır açılır.',
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            const _Header('Rehber (WhatsApp)'),
+            for (final e in c.settings.contacts.entries)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.person_outline),
+                title: Text(e.key),
+                subtitle: Text('+${e.value}'),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => c.deleteContact(e.key),
+                ),
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _cName,
+                    decoration: const InputDecoration(labelText: 'Ad', isDense: true),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _cPhone,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Telefon', isDense: true),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.person_add_alt),
+                  onPressed: () {
+                    final msg = c.saveContact(_cName.text, _cPhone.text);
+                    _cName.clear();
+                    _cPhone.clear();
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            const Text('Jarvis\'e "Ahmet\'in numarası 0555... kaydet" de diyebilirsin.',
+                style: TextStyle(color: Colors.white54, fontSize: 12)),
             const _Header('Jarvis\'in hafızası'),
             if (c.activeMemory.isEmpty)
               const Text(
@@ -364,7 +457,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton(
                 onPressed: () =>
                     launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
-                child: const Text('Jarvis v0.3.3 · Güncellemeleri GitHub\'da gör'),
+                child: const Text('Jarvis v0.4.0 · Güncellemeleri GitHub\'da gör'),
               ),
             ),
           ],

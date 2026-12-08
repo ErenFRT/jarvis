@@ -95,6 +95,11 @@ class LiveSession extends ChangeNotifier {
   final bool bargeIn;
   final int micMode;
 
+  /// Bekleme modu: sadece "Jarvis" diye seslenilince cevap verir, sessizlikte ses gönderilmez.
+  final bool wakeMode;
+  final List<Uint8List> _preroll = [];
+  int _gateUntil = 0;
+
   /// Bağlanınca Jarvis'e söyletilecek ilk selam talimatı (boşsa selam yok).
   final String greeting;
   bool _greeted = false;
@@ -112,6 +117,7 @@ class LiveSession extends ChangeNotifier {
     required this.onTurn,
     required this.bargeIn,
     this.micMode = 0,
+    this.wakeMode = false,
     this.greeting = '',
   });
 
@@ -255,6 +261,7 @@ class LiveSession extends ChangeNotifier {
       'sessionResumption':
           _resumeHandle == null ? <String, dynamic>{} : {'handle': _resumeHandle},
       'contextWindowCompression': {'slidingWindow': <String, dynamic>{}},
+      if (wakeMode) 'proactivity': {'proactiveAudio': true},
     };
     ws.add(jsonEncode({'setup': setup}));
   }
@@ -480,6 +487,30 @@ class LiveSession extends ChangeNotifier {
       }
     }
     if (speaking && !bargeIn) return;
+    if (wakeMode) {
+      // Ses kapısı: sadece konuşma varken gönder (önceki ~0,5 sn ile birlikte).
+      final loud = _rms(chunk) > 0.04;
+      if (loud) {
+        if (_now > _gateUntil) {
+          for (final p in _preroll) {
+            _sendAudio(p);
+          }
+          _preroll.clear();
+        }
+        _gateUntil = _now + 2000;
+      }
+      if (_now > _gateUntil) {
+        _preroll.add(chunk);
+        while (_preroll.length > 6) {
+          _preroll.removeAt(0);
+        }
+        return;
+      }
+    }
+    _sendAudio(chunk);
+  }
+
+  void _sendAudio(Uint8List chunk) {
     _send({
       'realtimeInput': {
         'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'}

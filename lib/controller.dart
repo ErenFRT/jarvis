@@ -8,7 +8,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
+import 'package:url_launcher/url_launcher.dart';
+
 import 'actions.dart';
+import 'calendar.dart';
+import 'system.dart';
+import 'vision.dart';
 import 'live.dart';
 import 'llm.dart';
 import 'models.dart';
@@ -55,6 +60,11 @@ class JarvisController extends ChangeNotifier {
   String timerLabel = '';
   Timer? _ticker;
   int _lastWeatherFetch = 0;
+  SysInfo? sys;
+  int _lastSysFetch = 0;
+  List<CalEvent> events = [];
+  String calendarError = '';
+  int _lastCalFetch = 0;
 
   // Canlı sohbet
   LiveSession? live;
@@ -118,6 +128,18 @@ class JarvisController extends ChangeNotifier {
   }
 
   bool get autoListen => _store.getString('auto_listen') != '0';
+
+  /// "Jarvis" diye seslenince cevap verme modu (bu cihaz için).
+  bool get wakeMode => _store.getString('wake_mode') == '1';
+
+  Future<void> setWakeMode(bool v) async {
+    await _store.setString('wake_mode', v ? '1' : '0');
+    if (live != null) {
+      await stopLive();
+      await toggleLive(greet: false);
+    }
+    notifyListeners();
+  }
 
   Future<void> setAutoListen(bool v) async {
     await _store.setString('auto_listen', v ? '1' : '0');
@@ -197,6 +219,8 @@ class JarvisController extends ChangeNotifier {
       }
     }
     if (now - _lastWeatherFetch > 20 * 60 * 1000) refreshWeather();
+    if (isDesktop && now - _lastSysFetch > 20 * 1000) refreshSys();
+    if (settings.icsUrl.isNotEmpty && now - _lastCalFetch > 15 * 60 * 1000) refreshCalendar();
     if (changed) notifyListeners();
   }
 
@@ -290,6 +314,89 @@ class JarvisController extends ChangeNotifier {
       return d.millisecondsSinceEpoch;
     }
     return 0;
+  }
+
+  Future<void> refreshSys() async {
+    _lastSysFetch = _now;
+    final s = await SystemTools.info();
+    if (s != null) {
+      sys = s;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshCalendar() async {
+    _lastCalFetch = _now;
+    if (settings.icsUrl.trim().isEmpty) {
+      events = [];
+      notifyListeners();
+      return;
+    }
+    try {
+      events = await CalendarFeed.fetch(settings.icsUrl);
+      calendarError = '';
+    } catch (e) {
+      calendarError = 'Takvim alınamadı';
+      debugPrint('calendar: $e');
+    }
+    notifyListeners();
+  }
+
+  /// Şu andan itibaren yaklaşan etkinlikler.
+  List<CalEvent> upcomingEvents([int days = 7]) {
+    final from = DateTime.now().subtract(const Duration(hours: 1));
+    final to = DateTime.now().add(Duration(days: days));
+    return events.where((e) => e.start.isAfter(from) && e.start.isBefore(to)).toList();
+  }
+
+  // ---------------- Rehber + WhatsApp ----------------
+
+  static String _normalizePhone(String p) {
+    var d = p.replaceAll(RegExp(r'[^0-9]'), '');
+    if (d.startsWith('00')) d = d.substring(2);
+    if (d.length == 11 && d.startsWith('0')) d = '90${d.substring(1)}';
+    if (d.length == 10 && d.startsWith('5')) d = '90$d';
+    return d;
+  }
+
+  String saveContact(String name, String phone) {
+    final n = name.trim();
+    final p = _normalizePhone(phone);
+    if (n.isEmpty || p.length < 8) return 'Geçerli bir ad ve telefon numarası gerekli.';
+    saveSettings(settings.copyWith(contacts: {...settings.contacts, n: p}));
+    return 'Rehbere eklendi: $n';
+  }
+
+  void deleteContact(String name) {
+    final c = Map<String, String>.from(settings.contacts)..remove(name);
+    saveSettings(settings.copyWith(contacts: c));
+  }
+
+  String? _findPhone(String to) {
+    final t = to.trim();
+    final digits = t.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length >= 10) return _normalizePhone(t);
+    final low = t.toLowerCase();
+    for (final e in settings.contacts.entries) {
+      if (e.key.toLowerCase() == low) return e.value;
+    }
+    for (final e in settings.contacts.entries) {
+      final k = e.key.toLowerCase();
+      if (k.contains(low) || low.contains(k)) return e.value;
+    }
+    return null;
+  }
+
+  Future<String> sendWhatsApp(String to, String text) async {
+    final phone = _findPhone(to);
+    if (phone == null) {
+      return '"$to" rehberde yok. Önce numarasını söyle, rehbere kaydedeyim.';
+    }
+    final uri = Uri.parse('https://wa.me/$phone?text=${Uri.encodeQueryComponent(text)}');
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    return ok
+        ? 'WhatsApp\'ta mesaj hazır, göndermek için gönder tuşuna bas.'
+        : 'WhatsApp açılamadı.';
   }
 
   Future<void> refreshWeather() async {
@@ -626,8 +733,32 @@ class JarvisController extends ChangeNotifier {
       case 'weather':
         await refreshWeather();
         return weather?.summary ?? 'Hava durumu alınamadı.';
+      case 'save_contact':
+        return saveContact('${a['name'] ?? ''}', '${a['phone'] ?? ''}');
+      case 'send_whatsapp':
+        return sendWhatsApp('${a['to'] ?? ''}', '${a['text'] ?? ''}');
+      case 'calendar_events':
+        if (settings.icsUrl.isEmpty) {
+          return "Takvim bağlı değil. Ayarlar'dan Google ya da Outlook takviminin iCal adresini ekle.";
+        }
+        await refreshCalendar();
+        final up = upcomingEvents(_intOf(a['days'], 7));
+        return up.isEmpty
+            ? 'Yaklaşan etkinlik yok.'
+            : up.take(10).map(CalendarFeed.describe).join('; ');
+      case 'add_calendar_event':
+        final start = DateTime.tryParse('${a['start'] ?? ''}');
+        if (start == null) return 'Etkinlik zamanı anlaşılamadı.';
+        return CalendarFeed.addEvent(settings.calendarProvider, '${a['title'] ?? 'Etkinlik'}',
+            start, _intOf(a['duration_minutes'], 60));
     }
-    var target = '${a['device'] ?? deviceName}';
+    const defaults = {
+      'open_app': 'pc',
+      'media': 'pc',
+      'analyze_screen': 'pc',
+      'look_camera': 'phone',
+    };
+    var target = '${a['device'] ?? defaults[type] ?? deviceName}';
     if (target != 'pc' && target != 'phone') target = deviceName;
     if (target == deviceName) return _runLocal(a);
     if (!linked) {
@@ -639,9 +770,31 @@ class JarvisController extends ChangeNotifier {
     return target == 'pc' ? 'Komut bilgisayara gönderildi.' : 'Komut telefona gönderildi.';
   }
 
+  static int _intOf(dynamic v, int fallback) =>
+      v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? fallback;
+
   /// Bu cihazda çalışan komutlar. Bilgisayarda alarm/zamanlayıcı panoda tutulur.
   Future<String> _runLocal(Map<String, dynamic> a) async {
     final type = '${a['type'] ?? ''}';
+    switch (type) {
+      case 'sys_info':
+        if (!isDesktop) return 'Telefonda sistem bilgisi henüz yok.';
+        await refreshSys();
+        return sys?.summary ?? 'Sistem bilgisi alınamadı.';
+      case 'media':
+        return SystemTools.media('${a['action'] ?? 'play_pause'}', _intOf(a['steps'], 5));
+      case 'play_music':
+        final q = Uri.encodeQueryComponent('${a['query'] ?? ''}');
+        final url = '${a['service'] ?? ''}' == 'spotify'
+            ? 'https://open.spotify.com/search/$q'
+            : 'https://music.youtube.com/search?q=$q';
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        return 'Müzik açılıyor: ${a['query']}';
+      case 'analyze_screen':
+        return Vision.screen(settings.liveApiKey, '${a['question'] ?? ''}');
+      case 'look_camera':
+        return Vision.camera(settings.liveApiKey, '${a['question'] ?? ''}');
+    }
     if (isDesktop && type == 'set_timer') {
       final s = a['seconds'];
       final sec = s is num ? s.toInt() : int.tryParse('$s') ?? 60;
@@ -802,6 +955,56 @@ class JarvisController extends ChangeNotifier {
             },
             ['text']),
         _fn('weather', 'Ayarlardaki şehrin güncel hava durumunu ve tahminini getirir.', {}, []),
+        _fn('sys_info', 'Bilgisayarın işlemci, RAM, disk ve pil durumunu getirir.', {
+          'device': _deviceProp,
+        }, []),
+        _fn('media',
+            'Çalan müziği/videoyu kontrol eder: play_pause, next, previous, stop, volume_up, volume_down, mute.',
+            {
+              'action': {
+                'type': 'STRING',
+                'enum': ['play_pause', 'next', 'previous', 'stop', 'volume_up', 'volume_down', 'mute']
+              },
+              'steps': {'type': 'INTEGER', 'description': 'Ses için adım sayısı (her adım ~%2)'},
+              'device': _deviceProp,
+            },
+            ['action']),
+        _fn('play_music', 'YouTube Music ya da Spotify\'da şarkı/sanatçı arayıp açar.', {
+          'query': {'type': 'STRING'},
+          'service': {
+            'type': 'STRING',
+            'enum': ['youtube', 'spotify']
+          },
+          'device': _deviceProp,
+        }, ['query']),
+        _fn('analyze_screen',
+            'Bilgisayarın ekran görüntüsünü alıp yorumlar (ekranda ne var, bu hata ne vb.).', {
+          'question': {'type': 'STRING', 'description': 'Kullanıcının ekranla ilgili sorusu'},
+          'device': _deviceProp,
+        }, []),
+        _fn('look_camera',
+            'Telefon kamerasıyla fotoğraf çekip yorumlar (kullanıcı kameraya bir şey gösterdiğinde).', {
+          'question': {'type': 'STRING'},
+          'device': _deviceProp,
+        }, []),
+        _fn('save_contact', 'Rehbere kişi kaydeder (WhatsApp için).', {
+          'name': {'type': 'STRING'},
+          'phone': {'type': 'STRING'},
+        }, ['name', 'phone']),
+        _fn('send_whatsapp',
+            'WhatsApp mesajını hazırlayıp açar. "to" rehberdeki ad ya da telefon numarası olabilir.', {
+          'to': {'type': 'STRING'},
+          'text': {'type': 'STRING'},
+        }, ['to', 'text']),
+        _fn('calendar_events', 'Takvimdeki yaklaşan etkinlikleri listeler.', {
+          'days': {'type': 'INTEGER', 'description': 'Kaç gün ileriye bakılsın (varsayılan 7)'},
+        }, []),
+        _fn('add_calendar_event',
+            'Takvime etkinlik ekler. start ISO biçiminde yerel saat olmalı (örn. 2026-12-09T14:00:00).', {
+          'title': {'type': 'STRING'},
+          'start': {'type': 'STRING'},
+          'duration_minutes': {'type': 'INTEGER'},
+        }, ['title', 'start']),
         _fn('remember', 'Kullanıcı hakkında kalıcı bir bilgiyi hafızaya kaydeder.', {
           'text': {'type': 'STRING'},
         }, ['text']),
@@ -827,6 +1030,7 @@ class JarvisController extends ChangeNotifier {
       functionDeclarations: _liveFunctions(),
       bargeIn: bargeIn,
       micMode: micMode,
+      wakeMode: wakeMode,
       onTool: (name, args) => _executeAction({...args, 'type': name}),
       onTurn: (user, jarvis) {
         if (user.isNotEmpty) _addMessage(ChatMessage.create('user', user, deviceName));
@@ -868,14 +1072,14 @@ ${mem.isEmpty ? '(henüz bir şey yok)' : mem}
 
 Açık hatırlatıcılar:
 ${rem.isEmpty ? '(yok)' : rem}
-''';
+${events.isEmpty ? '' : 'Takvimdeki yaklaşan etkinlikler:\n${upcomingEvents().take(8).map(CalendarFeed.describe).join('\n')}\n'}${settings.contacts.isEmpty ? '' : 'Rehberdeki kişiler: ${settings.contacts.keys.join(', ')}\n'}''';
     if (live) {
       final recent = messages.length > 12 ? messages.sublist(messages.length - 12) : messages;
       final hist = recent.map((m) => '${m.isUser ? 'Kullanıcı' : 'Jarvis'}: ${m.text}').join('\n');
       return '''
 $base
 ${hist.isEmpty ? '' : 'Son konuşmalarınız (bağlam için):\n$hist\n'}
-Bu bir sesli sohbet. Doğal ve akıcı konuş, cümlelerin kısa olsun. Bir iş yapman gerekiyorsa sana verilen araçları (fonksiyonları) çağır; güncel bilgi gerekiyorsa Google aramasını kullan. Kullanıcı hakkında kalıcı bir bilgi öğrenirsen remember aracıyla kaydet.
+${wakeMode ? 'BEKLEME MODU: Ortamdaki konuşmaları duyabilirsin. SADECE kullanıcı sana "Jarvis" diye hitap ettiğinde ya da açıkça sana bir şey sorduğunda cevap ver; diğer konuşmalarda, gürültüde ve müzikte tamamen sessiz kal. Cevap verdikten sonra kullanıcı aynı konuşmaya devam ederse "Jarvis" demesine gerek yok.\n' : ''}Bu bir sesli sohbet. Doğal ve akıcı konuş, cümlelerin kısa olsun. Bir iş yapman gerekiyorsa sana verilen araçları (fonksiyonları) çağır; güncel bilgi gerekiyorsa Google aramasını kullan. Kullanıcı hakkında kalıcı bir bilgi öğrenirsen remember aracıyla kaydet.
 ''';
     }
     return '''
@@ -889,6 +1093,15 @@ Kullanılabilir komutlar:
 - {"type":"set_alarm","hour":7,"minute":30,"label":"...","device":"pc|phone"}
 - {"type":"set_timer","seconds":300,"label":"...","device":"pc|phone"}
 - {"type":"add_reminder","text":"...","in_minutes":30}  ya da  {"type":"add_reminder","text":"...","hour":18,"minute":0}
+- {"type":"sys_info"}  (bilgisayarın işlemci/RAM/disk/pil durumu)
+- {"type":"media","action":"play_pause|next|previous|stop|volume_up|volume_down|mute","steps":5}
+- {"type":"play_music","query":"...","service":"youtube|spotify"}
+- {"type":"analyze_screen","question":"..."}  (bilgisayar ekranını görüp yorumlar)
+- {"type":"look_camera","question":"..."}  (telefon kamerasıyla bakar)
+- {"type":"save_contact","name":"...","phone":"..."}
+- {"type":"send_whatsapp","to":"rehberdeki ad ya da numara","text":"..."}
+- {"type":"calendar_events","days":7}
+- {"type":"add_calendar_event","title":"...","start":"2026-12-09T14:00:00","duration_minutes":60}
 - {"type":"remember","text":"..."}  (kullanıcı hakkında kalıcı bir bilgi öğrendiğinde ya da "bunu hatırla" dediğinde)
 - {"type":"forget","text":"..."}  (kullanıcı bir şeyi unutmanı istediğinde)
 "device" yazmazsan komut bu cihazda çalışır. Gerek yoksa hiç <action> yazma. Komutun teknik detayını kullanıcıya anlatma; sadece ne yaptığını kısaca söyle.
@@ -917,10 +1130,12 @@ Kullanılabilir komutlar:
 
   Future<void> saveSettings(Settings s) async {
     final cityChanged = s.city != settings.city;
+    final calChanged = s.icsUrl != settings.icsUrl;
     settings = s.copyWith(updatedAt: _now);
     await _store.saveSettings(settings);
     _broadcast({'type': 'settings', 'settings': settings.toJson()});
     if (cityChanged) refreshWeather();
+    if (calChanged) refreshCalendar();
     notifyListeners();
   }
 

@@ -133,6 +133,9 @@ class Settings {
   final String liveModel;
   final String voice;
   final String city; // hava durumu için
+  final Map<String, String> contacts; // rehber: ad -> telefon
+  final String icsUrl; // takvimin gizli iCal adresi
+  final String calendarProvider; // google | outlook
   final int updatedAt;
 
   const Settings({
@@ -145,6 +148,9 @@ class Settings {
     required this.liveModel,
     required this.voice,
     required this.city,
+    this.contacts = const {},
+    this.icsUrl = '',
+    this.calendarProvider = 'google',
     required this.updatedAt,
   });
 
@@ -178,6 +184,9 @@ class Settings {
     String? liveModel,
     String? voice,
     String? city,
+    Map<String, String>? contacts,
+    String? icsUrl,
+    String? calendarProvider,
     int? updatedAt,
   }) =>
       Settings(
@@ -190,6 +199,9 @@ class Settings {
         liveModel: liveModel ?? this.liveModel,
         voice: voice ?? this.voice,
         city: city ?? this.city,
+        contacts: contacts ?? this.contacts,
+        icsUrl: icsUrl ?? this.icsUrl,
+        calendarProvider: calendarProvider ?? this.calendarProvider,
         updatedAt: updatedAt ?? this.updatedAt,
       );
 
@@ -203,6 +215,9 @@ class Settings {
         'liveModel': liveModel,
         'voice': voice,
         'city': city,
+        'contacts': contacts,
+        'icsUrl': icsUrl,
+        'calendarProvider': calendarProvider,
         'updatedAt': updatedAt,
       };
 
@@ -220,6 +235,11 @@ class Settings {
       liveModel: lm.trim().isEmpty ? defaultLiveModel : lm,
       voice: v.trim().isEmpty ? defaultVoice : v,
       city: city.trim().isEmpty ? defaultCity : city,
+      contacts: j['contacts'] is Map
+          ? (j['contacts'] as Map).map((k, v) => MapEntry('$k', '$v'))
+          : const {},
+      icsUrl: (j['icsUrl'] as String?) ?? '',
+      calendarProvider: (j['calendarProvider'] as String?) ?? 'google',
       updatedAt: ((j['updatedAt'] as num?) ?? 0).toInt(),
     );
   }

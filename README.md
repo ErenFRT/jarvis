@@ -26,12 +26,18 @@ API anahtarın sadece senin cihazlarında saklanır; bize ya da başka bir sunuc
 Yapay zekaya istekler doğrudan senin anahtarınla sağlayıcıya gider.
 Ayrıntılar: [Gizlilik Politikası / Privacy Policy](PRIVACY.md)
 
-## Neler yapabiliyor (v0.3)
+## Neler yapabiliyor (v0.4)
 
 - **Pano ekranı**: ortada Jarvis küresi; solda saat, zamanlayıcı ve hatırlatıcılar; sağda hava durumu, takvim ve telefon bağlantısı
 - **Canlı sesli sohbet** (Gemini Live): küreye dokun, Jarvis'le telefonda konuşur gibi konuş; sözünü kesebilirsin, güncel bilgiler için Google'da arama yapar
 - Yazılı sohbet: cevaplar kelime kelime akar, Jarvis cümle cümle sesli okur
 - Hatırlatıcılar ve zamanlayıcı (telefonla eşitlenir)
+- **"Jarvis" deyince cevap verme** (bekleme modu)
+- **Ekranı görüp yorumlama** ("ekranda ne var, bu hata ne?") ve **telefon kamerasıyla bakma**
+- **WhatsApp**: rehberdeki kişiye sesle mesaj hazırlama
+- **Müzik/medya kontrolü**: çal, durdur, sonraki, ses aç/kıs; YouTube Music / Spotify'da şarkı açma
+- **Sistem bilgisi**: işlemci, RAM, disk, pil
+- **Takvim**: Google/Outlook iCal adresiyle ajanda, sesle etkinlik ekleme
 - Hafıza: "bunu hatırla: …" dediğin şeyleri iki cihazda da hatırlar
 - Komutlar:
   - Bir siteyi aç, Google'da ara (telefonda ya da bilgisayarda)

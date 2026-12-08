@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../calendar.dart';
 import '../controller.dart';
 import '../weather.dart';
 import 'orb.dart';
@@ -330,6 +331,9 @@ class CalendarCard extends StatelessWidget {
       final d = DateTime.fromMillisecondsSinceEpoch(r.due);
       if (d.year == now.year && d.month == now.month) marked.add(d.day);
     }
+    for (final e in c.events) {
+      if (e.start.year == now.year && e.start.month == now.month) marked.add(e.start.day);
+    }
     final cells = <Widget>[
       for (final d in _trDaysShort)
         Center(
@@ -411,6 +415,108 @@ class LinkCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+// ---------------- Sistem ----------------
+
+class SystemCard extends StatelessWidget {
+  final JarvisController c;
+  const SystemCard({super.key, required this.c});
+
+  Widget _bar(String label, double? pct, String extra) {
+    final v = ((pct ?? 0) / 100).clamp(0.0, 1.0);
+    final hot = (pct ?? 0) > 85;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(label, style: const TextStyle(fontSize: 12, color: Colors.white70))),
+              Text(pct == null ? '—' : '%${pct.round()}$extra',
+                  style: TextStyle(fontSize: 12, color: hot ? jarvisOrange : Colors.white)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: v,
+              minHeight: 5,
+              backgroundColor: const Color(0x2200D4C0),
+              color: hot ? jarvisOrange : jarvisCyanColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = c.sys;
+    return HudCard(
+      title: 'Sistem',
+      child: s == null
+          ? const Text('Okunuyor…', style: TextStyle(color: Colors.white54))
+          : Column(
+              children: [
+                _bar('İşlemci', s.cpu, ''),
+                _bar('Bellek', s.ramUsed, ' · ${s.ramTotalGb.toStringAsFixed(0)} GB'),
+                _bar('Disk (C:)', s.diskUsed, ' · ${s.diskFreeGb.toStringAsFixed(0)} GB boş'),
+                if (s.battery != null)
+                  _bar(s.charging ? 'Pil (şarj oluyor)' : 'Pil', s.battery!.toDouble(), ''),
+              ],
+            ),
+    );
+  }
+}
+
+// ---------------- Yaklaşan etkinlikler ----------------
+
+class EventsCard extends StatelessWidget {
+  final JarvisController c;
+  const EventsCard({super.key, required this.c});
+
+  @override
+  Widget build(BuildContext context) {
+    final up = c.upcomingEvents(14).take(6).toList();
+    return HudCard(
+      title: 'Ajanda',
+      child: c.settings.icsUrl.isEmpty
+          ? const Text("Takvimini bağlamak için Ayarlar'a iCal adresini ekle.",
+              style: TextStyle(color: Colors.white38, fontSize: 13))
+          : up.isEmpty
+              ? Text(c.calendarError.isNotEmpty ? c.calendarError : 'Yaklaşan etkinlik yok.',
+                  style: const TextStyle(color: Colors.white38, fontSize: 13))
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: up
+                      .map((e) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  margin: const EdgeInsets.only(top: 5, right: 8),
+                                  width: 6,
+                                  height: 6,
+                                  decoration: const BoxDecoration(
+                                      color: jarvisOrange, shape: BoxShape.circle),
+                                ),
+                                Expanded(
+                                  child: Text(CalendarFeed.describe(e),
+                                      style: const TextStyle(fontSize: 13)),
+                                ),
+                              ],
+                            ),
+                          ))
+                      .toList(),
+                ),
     );
   }
 }

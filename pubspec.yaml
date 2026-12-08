@@ -1,7 +1,7 @@
 name: jarvis
 description: "JARVIS - telefon ve bilgisayar için kişisel yapay zeka asistanı"
 publish_to: 'none'
-version: 0.3.3+9
+version: 0.4.0+10
 
 environment:
   sdk: ^3.5.0
@@ -20,6 +20,7 @@ dependencies:
   record: ^7.0.0
   flutter_soloud: ^5.0.0
   flutter_recorder: ^2.0.0
+  image_picker: ^1.1.0
 
 dev_dependencies:
   flutter_test:

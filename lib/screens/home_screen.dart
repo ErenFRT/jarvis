@@ -128,10 +128,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const ClockCard(),
             TimerCard(c: c),
             RemindersCard(c: c),
+            if (c.isDesktop) SystemCard(c: c),
           ];
           final rightPanels = [
             WeatherCard(c: c),
             CalendarCard(c: c),
+            EventsCard(c: c),
             LinkCard(c: c, onPair: _openLink),
           ];
           return Scaffold(

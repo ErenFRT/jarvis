@@ -9,6 +9,8 @@ import 'package:flutter_recorder/flutter_recorder.dart' as fr;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:record/record.dart';
 
+import 'winaudio.dart';
+
 enum LiveState { idle, connecting, listening, speaking, error }
 
 /// Yerel ses bileşenleri (mikrofon/hoparlör) uygulamayı çökertirse, hangi adımda
@@ -69,8 +71,8 @@ class CrashGuard {
 /// 2 = Windows Media Foundation mikrofon 16 kHz, hoparlör güvenli mod
 /// Telefonda her zaman Android kaydedici (yankı engellemeli) kullanılır.
 const micModes = [
+  (engine: 'winmm', rate: 16000, ch: 1, safePlay: false),
   (engine: 'miniaudio', rate: 16000, ch: 1, safePlay: false),
-  (engine: 'miniaudio', rate: 48000, ch: 2, safePlay: true),
   (engine: 'mf', rate: 16000, ch: 1, safePlay: true),
 ];
 
@@ -164,8 +166,25 @@ class LiveSession extends ChangeNotifier {
     _closing = false;
     error = '';
     _set(LiveState.connecting);
+    if (_useWinmm) {
+      CrashGuard.mark('Hoparlör (Windows ses sistemi) açılırken');
+      try {
+        final p = WinPcmPlayer(24000);
+        final r = p.open();
+        if (r != 0) {
+          await _fail('Hoparlör açılamadı (winmm hata $r).');
+          return;
+        }
+        _winOut = p;
+        CrashGuard.log('Hoparlör hazır (winmm)');
+      } catch (e) {
+        await _fail('Hoparlör açılamadı: $e');
+        return;
+      }
+    }
     try {
-      if (!SoLoud.instance.isInitialized) {
+      if (!_useWinmm) CrashGuard.mark('Ses motoru yükleniyor (SoLoud, profil ${micMode + 1})');
+      if (!_useWinmm && !SoLoud.instance.isInitialized) {
         CrashGuard.mark('Hoparlör (ses çıkışı) başlatılırken (profil ${micMode + 1})');
         if (_safePlay) {
           await SoLoud.instance.init(sampleRate: 48000, bufferSize: 4096, lowLatency: false);
@@ -414,6 +433,13 @@ class LiveSession extends ChangeNotifier {
 
   // ---------------- Mikrofon ----------------
 
+  WinPcmPlayer? _winOut;
+  WinPcmRecorder? _winIn;
+
+  /// Windows'ta varsayılan: harici paket yok, doğrudan winmm.dll.
+  bool get _useWinmm =>
+      Platform.isWindows && micModes[micMode.clamp(0, micModes.length - 1)].engine == 'winmm';
+
   bool get _safePlay =>
       !Platform.isAndroid && micModes[micMode.clamp(0, micModes.length - 1)].safePlay;
 
@@ -444,7 +470,12 @@ class LiveSession extends ChangeNotifier {
 
     final mode = micModes[micMode.clamp(0, micModes.length - 1)];
     CrashGuard.mark('Mikrofon başlatılırken (profil ${micMode + 1})');
-    if (mode.engine == 'miniaudio') {
+    if (mode.engine == 'winmm') {
+      final rec = WinPcmRecorder();
+      final r = rec.start(16000, (b) => _onMic(b, 16000, 1));
+      if (r != 0) throw Exception('winmm mikrofon hata kodu $r');
+      _winIn = rec;
+    } else if (mode.engine == 'miniaudio') {
       final rec = fr.Recorder.instance;
       await rec.init(
         format: fr.PCMFormat.s16le,
@@ -533,6 +564,15 @@ class LiveSession extends ChangeNotifier {
     if (l > level) level = l;
     _set(LiveState.speaking);
     _notify();
+    final wo = _winOut;
+    if (wo != null) {
+      if (!_playedOnce) {
+        _playedOnce = true;
+        CrashGuard.mark("Jarvis'in sesi çalıyor; sohbet sırasında (winmm)");
+      }
+      wo.write(pcm);
+      return;
+    }
     try {
       var src = _src;
       if (src == null) {
@@ -565,6 +605,7 @@ class LiveSession extends ChangeNotifier {
     _src = null;
     _handle = null;
     _speakingUntil = 0;
+    _winOut?.flush();
     try {
       if (h != null) await SoLoud.instance.stop(h);
     } catch (_) {}
@@ -633,6 +674,10 @@ class LiveSession extends ChangeNotifier {
     try {
       await _rec?.stop();
     } catch (_) {}
+    try {
+      _winIn?.stop();
+    } catch (_) {}
+    _winIn = null;
     await _frSub?.cancel();
     _frSub = null;
     if (_frStarted) {
@@ -643,6 +688,10 @@ class LiveSession extends ChangeNotifier {
       } catch (_) {}
     }
     await _stopPlayback();
+    try {
+      _winOut?.close();
+    } catch (_) {}
+    _winOut = null;
     final ws = _ws;
     _ws = null;
     try {

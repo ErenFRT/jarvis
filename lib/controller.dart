@@ -146,7 +146,7 @@ class JarvisController extends ChangeNotifier {
     notifyListeners();
   }
 
-  int get micMode => _store.getInt('mic_mode2');
+  int get micMode => _store.getInt('mic_mode3');
 
   /// Önceki açılışta sesli sohbet çöktüyse kullanıcıya söyler ve ses profilini değiştirir.
   void _checkPreviousCrash() {
@@ -160,7 +160,7 @@ class JarvisController extends ChangeNotifier {
     var msg = 'Önceki denemede sesli sohbet "$step" aşamasında kapandı.';
     if (isDesktop) {
       final next = (micMode + 1) % micModes.length;
-      _store.setInt('mic_mode2', next);
+      _store.setInt('mic_mode3', next);
       msg += ' Bu sefer ses profili ${next + 1} ile deneyeceğim. Küreye dokunarak başlat.';
     }
     Future<void>.delayed(const Duration(seconds: 1), () => _notice(msg));
@@ -186,7 +186,7 @@ class JarvisController extends ChangeNotifier {
   AppLifecycleListener? _lifecycle;
 
   Future<void> setMicMode(int m) async {
-    await _store.setInt('mic_mode2', m);
+    await _store.setInt('mic_mode3', m);
     notifyListeners();
   }
 
@@ -871,6 +871,7 @@ class JarvisController extends ChangeNotifier {
       _notice(b);
       return;
     }
+    CrashGuard.mark('Sesli sohbet başlatılıyor');
     await stopSpeaking();
     final s = _createLiveSession(greet: greet);
     s.micMuted = micMuted;

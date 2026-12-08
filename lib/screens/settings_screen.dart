@@ -244,9 +244,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 DropdownButton<int>(
                   value: c.micMode.clamp(0, 2),
                   items: const [
-                    DropdownMenuItem(value: 0, child: Text('1 · Standart')),
-                    DropdownMenuItem(value: 1, child: Text('2 · Güvenli (48 kHz)')),
-                    DropdownMenuItem(value: 2, child: Text('3 · Windows MF mikrofon')),
+                    DropdownMenuItem(value: 0, child: Text('1 · Windows ses sistemi (önerilen)')),
+                    DropdownMenuItem(value: 1, child: Text('2 · miniaudio + SoLoud')),
+                    DropdownMenuItem(value: 2, child: Text('3 · Media Foundation + SoLoud')),
                   ],
                   onChanged: (v) => c.setMicMode(v ?? 0),
                 ),
@@ -457,7 +457,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton(
                 onPressed: () =>
                     launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
-                child: const Text('Jarvis v0.4.0 · Güncellemeleri GitHub\'da gör'),
+                child: const Text('Jarvis v0.4.1 · Güncellemeleri GitHub\'da gör'),
               ),
             ),
           ],

@@ -72,6 +72,55 @@ class MemoryItem {
       );
 }
 
+/// Hatırlatıcı. Cihazlar arasında eşitlenir; aynı id'de en son güncellenen kazanır.
+class Reminder {
+  final String id;
+  final String text;
+  final int due; // ms; 0 = zamansız
+  final bool done;
+  final bool deleted;
+  final int updatedAt;
+
+  const Reminder({
+    required this.id,
+    required this.text,
+    required this.due,
+    this.done = false,
+    this.deleted = false,
+    required this.updatedAt,
+  });
+
+  factory Reminder.create(String text, int due) => Reminder(
+      id: newId(), text: text, due: due, updatedAt: DateTime.now().millisecondsSinceEpoch);
+
+  Reminder copyWith({bool? done, bool? deleted}) => Reminder(
+        id: id,
+        text: text,
+        due: due,
+        done: done ?? this.done,
+        deleted: deleted ?? this.deleted,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'text': text,
+        'due': due,
+        'done': done,
+        'deleted': deleted,
+        'updatedAt': updatedAt,
+      };
+
+  factory Reminder.fromJson(Map<String, dynamic> j) => Reminder(
+        id: j['id'] as String,
+        text: j['text'] as String,
+        due: ((j['due'] as num?) ?? 0).toInt(),
+        done: (j['done'] as bool?) ?? false,
+        deleted: (j['deleted'] as bool?) ?? false,
+        updatedAt: ((j['updatedAt'] as num?) ?? 0).toInt(),
+      );
+}
+
 /// Ayarlar. Eşitlemede en son değiştirilen (updatedAt) kazanır.
 class Settings {
   final String provider; // gemini | openai | anthropic
@@ -83,6 +132,7 @@ class Settings {
   final String liveKey; // sağlayıcı Gemini değilse canlı sohbet için ayrı Gemini anahtarı
   final String liveModel;
   final String voice;
+  final String city; // hava durumu için
   final int updatedAt;
 
   const Settings({
@@ -94,11 +144,13 @@ class Settings {
     required this.liveKey,
     required this.liveModel,
     required this.voice,
+    required this.city,
     required this.updatedAt,
   });
 
   static const defaultLiveModel = 'gemini-3.8-live';
   static const defaultVoice = 'Charon';
+  static const defaultCity = 'İstanbul';
 
   static const empty = Settings(
     provider: 'gemini',
@@ -109,6 +161,7 @@ class Settings {
     liveKey: '',
     liveModel: defaultLiveModel,
     voice: defaultVoice,
+    city: defaultCity,
     updatedAt: 0,
   );
 
@@ -124,6 +177,7 @@ class Settings {
     String? liveKey,
     String? liveModel,
     String? voice,
+    String? city,
     int? updatedAt,
   }) =>
       Settings(
@@ -135,6 +189,7 @@ class Settings {
         liveKey: liveKey ?? this.liveKey,
         liveModel: liveModel ?? this.liveModel,
         voice: voice ?? this.voice,
+        city: city ?? this.city,
         updatedAt: updatedAt ?? this.updatedAt,
       );
 
@@ -147,12 +202,14 @@ class Settings {
         'liveKey': liveKey,
         'liveModel': liveModel,
         'voice': voice,
+        'city': city,
         'updatedAt': updatedAt,
       };
 
   factory Settings.fromJson(Map<String, dynamic> j) {
     final lm = (j['liveModel'] as String?) ?? '';
     final v = (j['voice'] as String?) ?? '';
+    final city = (j['city'] as String?) ?? '';
     return Settings(
       provider: (j['provider'] as String?) ?? 'gemini',
       apiKey: (j['apiKey'] as String?) ?? '',
@@ -162,6 +219,7 @@ class Settings {
       liveKey: (j['liveKey'] as String?) ?? '',
       liveModel: lm.trim().isEmpty ? defaultLiveModel : lm,
       voice: v.trim().isEmpty ? defaultVoice : v,
+      city: city.trim().isEmpty ? defaultCity : city,
       updatedAt: ((j['updatedAt'] as num?) ?? 0).toInt(),
     );
   }

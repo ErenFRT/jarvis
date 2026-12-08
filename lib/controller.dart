@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -12,12 +12,13 @@ import 'llm.dart';
 import 'models.dart';
 import 'storage.dart';
 import 'sync.dart';
+import 'weather.dart';
 
 const syncPort = 47800;
 const maxMessages = 500;
 const releasesUrl = 'https://github.com/ErenFRT/jarvis/releases/latest';
 
-/// Uygulamanın beyni: sohbet, hafıza, ses ve cihazlar arası eşitleme.
+/// Uygulamanın beyni: sohbet, hafıza, ses, pano verileri ve cihazlar arası eşitleme.
 class JarvisController extends ChangeNotifier {
   final Store _store = Store();
   final FlutterTts _tts = FlutterTts();
@@ -27,8 +28,11 @@ class JarvisController extends ChangeNotifier {
   Settings settings = Settings.empty;
   List<ChatMessage> messages = [];
   List<MemoryItem> memory = [];
+  List<Reminder> reminders = [];
   int clearedBefore = 0;
+
   bool busy = false;
+  String streamingText = '';
 
   final _noticeCtrl = StreamController<String>.broadcast();
   Stream<String> get notices => _noticeCtrl.stream;
@@ -42,17 +46,43 @@ class JarvisController extends ChangeNotifier {
   SyncClient? client;
   Pairing? pairing;
 
+  // Pano
+  WeatherNow? weather;
+  String weatherError = '';
+  int timerEnd = 0; // ms; 0 = zamanlayıcı yok
+  String timerLabel = '';
+  Timer? _ticker;
+  int _lastWeatherFetch = 0;
+
+  // Canlı sohbet
+  LiveSession? live;
+  LiveState? _lastLiveState;
+
   bool get linked => isDesktop ? (host?.clientCount ?? 0) > 0 : (client?.connected ?? false);
   List<MemoryItem> get activeMemory => memory.where((m) => !m.deleted).toList();
+  List<Reminder> get activeReminders {
+    final list = reminders.where((r) => !r.deleted && !r.done).toList();
+    list.sort((a, b) {
+      if (a.due == 0 && b.due == 0) return a.updatedAt.compareTo(b.updatedAt);
+      if (a.due == 0) return 1;
+      if (b.due == 0) return -1;
+      return a.due.compareTo(b.due);
+    });
+    return list;
+  }
+
+  int get _now => DateTime.now().millisecondsSinceEpoch;
 
   Future<void> init() async {
     await _store.init();
     settings = _store.loadSettings();
     messages = _store.loadMessages();
     memory = _store.loadMemory();
+    reminders = _store.loadReminders();
     clearedBefore = _store.getInt('cleared_before');
     try {
       await _tts.setLanguage('tr-TR');
+      await _tts.awaitSpeakCompletion(true);
       if (Platform.isAndroid) await _tts.setSpeechRate(0.5);
     } catch (_) {}
     if (isDesktop) {
@@ -61,6 +91,8 @@ class JarvisController extends ChangeNotifier {
       pairing = _store.loadPairing();
       if (pairing != null) _startClient(pairing!);
     }
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    refreshWeather();
     notifyListeners();
   }
 
@@ -69,6 +101,135 @@ class JarvisController extends ChangeNotifier {
   String _newToken() {
     final r = Random.secure();
     return base64Url.encode(List.generate(18, (_) => r.nextInt(256)));
+  }
+
+  // ---------------- Pano: saat döngüsü, zamanlayıcı, hatırlatıcı ----------------
+
+  void _tick() {
+    final now = _now;
+    var changed = false;
+    if (timerEnd > 0) {
+      changed = true;
+      if (now >= timerEnd) {
+        final label = timerLabel;
+        timerEnd = 0;
+        timerLabel = '';
+        _alert(label.isEmpty ? 'Süre doldu!' : 'Süre doldu: $label');
+      }
+    }
+    for (final r in List.of(reminders)) {
+      if (!r.deleted && !r.done && r.due > 0 && now >= r.due) {
+        _updateReminder(r.copyWith(done: true));
+        _alert('Hatırlatma: ${r.text}');
+        changed = true;
+      }
+    }
+    if (now - _lastWeatherFetch > 20 * 60 * 1000) refreshWeather();
+    if (changed) notifyListeners();
+  }
+
+  void _alert(String text) {
+    _notice(text);
+    if (live == null) _enqueueSpeech(text);
+  }
+
+  String startTimer(int seconds, [String label = '']) {
+    if (seconds <= 0) return 'Geçersiz süre.';
+    timerEnd = _now + seconds * 1000;
+    timerLabel = label;
+    notifyListeners();
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return 'Zamanlayıcı kuruldu: ${m > 0 ? '$m dk ' : ''}${s > 0 ? '$s sn' : ''}'.trim();
+  }
+
+  void cancelTimer() {
+    timerEnd = 0;
+    timerLabel = '';
+    notifyListeners();
+  }
+
+  String addReminder(String text, int due) {
+    final t = text.trim();
+    if (t.isEmpty) return '';
+    reminders = [...reminders, Reminder.create(t, due)];
+    _remindersChanged();
+    if (due == 0) return 'Hatırlatıcı eklendi: $t';
+    final d = DateTime.fromMillisecondsSinceEpoch(due);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return 'Hatırlatıcı kuruldu: ${two(d.day)}.${two(d.month)} ${two(d.hour)}:${two(d.minute)} — $t';
+  }
+
+  Reminder? _findReminder(String id) {
+    for (final r in reminders) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
+
+  void completeReminder(String id) {
+    final r = _findReminder(id);
+    if (r != null) _updateReminder(r.copyWith(done: true));
+  }
+
+  void deleteReminder(String id) {
+    final r = _findReminder(id);
+    if (r != null) _updateReminder(r.copyWith(deleted: true));
+  }
+
+  void _updateReminder(Reminder r) {
+    reminders = reminders.map((e) => e.id == r.id ? r : e).toList();
+    _remindersChanged();
+  }
+
+  void _remindersChanged() {
+    _store.saveReminders(reminders);
+    _broadcast({'type': 'reminders', 'items': reminders.map((r) => r.toJson()).toList()});
+    notifyListeners();
+  }
+
+  void _mergeReminders(Iterable<Reminder> incoming) {
+    final byId = {for (final r in reminders) r.id: r};
+    for (final r in incoming) {
+      final cur = byId[r.id];
+      if (cur == null || r.updatedAt > cur.updatedAt) byId[r.id] = r;
+    }
+    // çok eski tamamlanmış/silinmişleri at
+    final cutoff = _now - 30 * 24 * 3600 * 1000;
+    reminders =
+        byId.values.where((r) => !((r.done || r.deleted) && r.updatedAt < cutoff)).toList();
+  }
+
+  /// "hh:mm" ya da dakika cinsinden zamanı mutlak ms'ye çevirir.
+  int _dueFrom(Map<String, dynamic> a) {
+    final mins = a['in_minutes'] ?? a['minutes'];
+    if (mins != null) {
+      final m = mins is num ? mins.toInt() : int.tryParse('$mins') ?? 0;
+      if (m > 0) return _now + m * 60000;
+    }
+    final h = a['hour'];
+    if (h != null) {
+      final hour = h is num ? h.toInt() : int.tryParse('$h') ?? 0;
+      final mv = a['minute'];
+      final minute = mv is num ? mv.toInt() : int.tryParse('${mv ?? 0}') ?? 0;
+      final n = DateTime.now();
+      var d = DateTime(n.year, n.month, n.day, hour, minute);
+      if (!d.isAfter(n)) d = d.add(const Duration(days: 1));
+      return d.millisecondsSinceEpoch;
+    }
+    return 0;
+  }
+
+  Future<void> refreshWeather() async {
+    _lastWeatherFetch = _now;
+    try {
+      weather = await Weather.fetch(settings.city);
+      weatherError = '';
+    } catch (e) {
+      weatherError = 'Hava durumu alınamadı';
+      debugPrint('weather: $e');
+    }
+    notifyListeners();
   }
 
   // ---------------- Eşleşme: bilgisayar ----------------
@@ -166,6 +327,7 @@ class JarvisController extends ChangeNotifier {
         'settings': settings.toJson(),
         'messages': messages.map((m) => m.toJson()).toList(),
         'memory': memory.map((m) => m.toJson()).toList(),
+        'reminders': reminders.map((r) => r.toJson()).toList(),
         'clearedBefore': clearedBefore,
       };
 
@@ -185,6 +347,9 @@ class JarvisController extends ChangeNotifier {
     }
   }
 
+  Iterable<Reminder> _parseReminders(dynamic list) => (list as List? ?? const [])
+      .map((e) => Reminder.fromJson(Map<String, dynamic>.from(e as Map)));
+
   Future<void> _onSync(Map<String, dynamic> m, {WebSocket? from}) async {
     try {
       switch (m['type']) {
@@ -192,14 +357,16 @@ class JarvisController extends ChangeNotifier {
           final cb = ((m['clearedBefore'] as num?) ?? 0).toInt();
           if (cb > clearedBefore) _applyClear(cb);
           final s = Settings.fromJson(Map<String, dynamic>.from(m['settings'] as Map));
+          final cityChanged = s.updatedAt > settings.updatedAt && s.city != settings.city;
           if (s.updatedAt > settings.updatedAt) settings = s;
           _mergeMessages((m['messages'] as List)
               .map((e) => ChatMessage.fromJson(Map<String, dynamic>.from(e as Map))));
           _mergeMemory((m['memory'] as List)
               .map((e) => MemoryItem.fromJson(Map<String, dynamic>.from(e as Map))));
+          _mergeReminders(_parseReminders(m['reminders']));
           await _persistAll();
-          // Bilgisayar, birden fazla telefon varsa diğerlerine de dağıtır.
           if (isDesktop) host?.broadcast(_stateMsg(), except: from);
+          if (cityChanged) refreshWeather();
           notifyListeners();
 
         case 'msg':
@@ -215,12 +382,20 @@ class JarvisController extends ChangeNotifier {
           if (isDesktop) host?.broadcast(m, except: from);
           notifyListeners();
 
+        case 'reminders':
+          _mergeReminders(_parseReminders(m['items']));
+          await _store.saveReminders(reminders);
+          if (isDesktop) host?.broadcast(m, except: from);
+          notifyListeners();
+
         case 'settings':
           final s = Settings.fromJson(Map<String, dynamic>.from(m['settings'] as Map));
           if (s.updatedAt > settings.updatedAt) {
+            final cityChanged = s.city != settings.city;
             settings = s;
             await _store.saveSettings(settings);
             if (isDesktop) host?.broadcast(m, except: from);
+            if (cityChanged) refreshWeather();
             notifyListeners();
           }
 
@@ -234,7 +409,7 @@ class JarvisController extends ChangeNotifier {
           }
 
         case 'action':
-          final res = await LocalActions.run(Map<String, dynamic>.from(m['action'] as Map));
+          final res = await _runLocal(Map<String, dynamic>.from(m['action'] as Map));
           _notice(res);
           _reply({'type': 'action_result', 'text': res}, from);
 
@@ -274,10 +449,11 @@ class JarvisController extends ChangeNotifier {
     await _store.saveSettings(settings);
     await _store.saveMessages(messages);
     await _store.saveMemory(memory);
+    await _store.saveReminders(reminders);
     await _store.setInt('cleared_before', clearedBefore);
   }
 
-  // ---------------- Sohbet ----------------
+  // ---------------- Yazılı sohbet (akışlı) ----------------
 
   void _addMessage(ChatMessage m) {
     _mergeMessages([m]);
@@ -286,23 +462,59 @@ class JarvisController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Ekranda gösterilecek kısım: <action> komutlarından öncesi.
+  static String _visiblePart(String s) {
+    final i = s.indexOf('<action');
+    var v = i >= 0 ? s.substring(0, i) : s;
+    final lt = v.lastIndexOf('<');
+    if (lt >= 0 && '<action'.startsWith(v.substring(lt))) v = v.substring(0, lt);
+    return v;
+  }
+
+  static final _sentenceEnd = RegExp(r'[.!?…:\n]+');
+
+  /// Tamamlanan cümleleri okuma sırasına ekler; okunan son konumu döndürür.
+  int _speakSentences(String text, int from) {
+    var end = from;
+    for (final m in _sentenceEnd.allMatches(text, from)) {
+      end = m.end;
+    }
+    if (end > from) _enqueueSpeech(text.substring(from, end));
+    return end;
+  }
+
   Future<void> send(String input) async {
     final text = input.trim();
     if (text.isEmpty || busy) return;
     await stopSpeaking();
     _addMessage(ChatMessage.create('user', text, deviceName));
     busy = true;
+    streamingText = '';
     notifyListeners();
+    final buf = StringBuffer();
+    var spoken = 0;
     try {
       final history =
           messages.length > 30 ? messages.sublist(messages.length - 30) : List.of(messages);
-      final raw = await Llm.chat(settings, _systemPrompt(), history);
+      await for (final chunk in Llm.chatStream(settings, _systemPrompt(), history)) {
+        buf.write(chunk);
+        streamingText = _visiblePart(buf.toString()).trimLeft();
+        if (settings.speak) spoken = _speakSentences(streamingText, spoken);
+        notifyListeners();
+      }
+      final raw = buf.toString();
       final parsed = parseReply(raw);
-      final reply = parsed.text.isEmpty ? 'Tamamdır.' : parsed.text;
-      _addMessage(ChatMessage.create('assistant', reply, deviceName));
-      speak(reply);
+      final visible = _visiblePart(raw).trimLeft();
+      if (settings.speak) {
+        if (spoken < visible.length) _enqueueSpeech(visible.substring(spoken));
+        if (visible.trim().isEmpty && parsed.actions.isEmpty) _enqueueSpeech('Tamamdır.');
+      }
+      streamingText = '';
+      _addMessage(ChatMessage.create(
+          'assistant', parsed.text.isEmpty ? 'Tamamdır.' : parsed.text, deviceName));
       for (final a in parsed.actions) {
-        await _runAction(a);
+        final res = await _executeAction(a);
+        if (res.isNotEmpty) _notice(res);
       }
     } on LlmException catch (e) {
       _notice(e.message);
@@ -310,39 +522,42 @@ class JarvisController extends ChangeNotifier {
       _notice('Hata: $e');
     } finally {
       busy = false;
+      streamingText = '';
       notifyListeners();
     }
   }
 
-  Future<void> _runAction(Map<String, dynamic> a) async {
-    final res = await _executeAction(a);
-    if (res.isNotEmpty) _notice(res);
-  }
+  // ---------------- Komutlar ----------------
 
   /// Komutu çalıştırır (gerekirse diğer cihaza yollar) ve sonucunu döndürür.
   Future<String> _executeAction(Map<String, dynamic> a) async {
     final type = '${a['type'] ?? ''}';
-    if (type == 'remember') {
-      final t = '${a['text'] ?? ''}'.trim();
-      if (t.isEmpty) return '';
-      addMemory(t);
-      return 'Hafızaya eklendi: $t';
-    }
-    if (type == 'forget') {
-      final q = '${a['text'] ?? ''}'.trim().toLowerCase();
-      if (q.isEmpty) return '';
-      var n = 0;
-      for (final m in activeMemory) {
-        if (m.text.toLowerCase().contains(q)) {
-          deleteMemory(m.id);
-          n++;
+    switch (type) {
+      case 'remember':
+        final t = '${a['text'] ?? ''}'.trim();
+        if (t.isEmpty) return '';
+        addMemory(t);
+        return 'Hafızaya eklendi: $t';
+      case 'forget':
+        final q = '${a['text'] ?? ''}'.trim().toLowerCase();
+        if (q.isEmpty) return '';
+        var n = 0;
+        for (final m in activeMemory) {
+          if (m.text.toLowerCase().contains(q)) {
+            deleteMemory(m.id);
+            n++;
+          }
         }
-      }
-      return n > 0 ? '$n bilgi unutuldu.' : 'Hafızada böyle bir bilgi yok.';
+        return n > 0 ? '$n bilgi unutuldu.' : 'Hafızada böyle bir bilgi yok.';
+      case 'add_reminder':
+        return addReminder('${a['text'] ?? ''}', _dueFrom(a));
+      case 'weather':
+        await refreshWeather();
+        return weather?.summary ?? 'Hava durumu alınamadı.';
     }
     var target = '${a['device'] ?? deviceName}';
     if (target != 'pc' && target != 'phone') target = deviceName;
-    if (target == deviceName) return LocalActions.run(a);
+    if (target == deviceName) return _runLocal(a);
     if (!linked) {
       return target == 'pc'
           ? 'Bilgisayar bağlı değil, komut gönderilemedi.'
@@ -350,6 +565,20 @@ class JarvisController extends ChangeNotifier {
     }
     _broadcast({'type': 'action', 'action': a});
     return target == 'pc' ? 'Komut bilgisayara gönderildi.' : 'Komut telefona gönderildi.';
+  }
+
+  /// Bu cihazda çalışan komutlar. Bilgisayarda alarm/zamanlayıcı panoda tutulur.
+  Future<String> _runLocal(Map<String, dynamic> a) async {
+    final type = '${a['type'] ?? ''}';
+    if (isDesktop && type == 'set_timer') {
+      final s = a['seconds'];
+      final sec = s is num ? s.toInt() : int.tryParse('$s') ?? 60;
+      return startTimer(sec, '${a['label'] ?? ''}');
+    }
+    if (isDesktop && type == 'set_alarm') {
+      return addReminder('${a['label'] ?? 'Alarm'}', _dueFrom(a));
+    }
+    return LocalActions.run(a);
   }
 
   // ---------------- Canlı sesli sohbet (Gemini Live) ----------------
@@ -367,10 +596,51 @@ class JarvisController extends ChangeNotifier {
   String? liveBlocker() {
     if (settings.liveApiKey.isEmpty) {
       return settings.provider == 'gemini'
-          ? "Canlı sohbet için Ayarlar'dan Gemini API anahtarını ekle."
-          : "Canlı sohbet Gemini ile çalışır. Ayarlar'a bir Gemini anahtarı ekle (ücretsiz).";
+          ? "Sesli sohbet için Ayarlar'dan Gemini API anahtarını ekle."
+          : "Sesli sohbet Gemini ile çalışır. Ayarlar'a bir Gemini anahtarı ekle (ücretsiz).";
     }
     return null;
+  }
+
+  /// Küreye dokununca: sesli sohbeti başlatır / durdurur.
+  Future<void> toggleLive() async {
+    final cur = live;
+    if (cur != null) {
+      final retry = cur.state == LiveState.error || cur.state == LiveState.idle;
+      await stopLive();
+      if (!retry) return;
+    }
+    final b = liveBlocker();
+    if (b != null) {
+      _notice(b);
+      return;
+    }
+    await stopSpeaking();
+    final s = _createLiveSession();
+    live = s;
+    _lastLiveState = null;
+    s.addListener(_onLiveChanged);
+    notifyListeners();
+    await s.start();
+  }
+
+  void _onLiveChanged() {
+    final st = live?.state;
+    if (st != _lastLiveState) {
+      _lastLiveState = st;
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopLive() async {
+    final s = live;
+    live = null;
+    if (s != null) {
+      s.removeListener(_onLiveChanged);
+      await s.stop();
+      s.dispose();
+    }
+    notifyListeners();
   }
 
   static Map<String, dynamic> _fn(
@@ -378,11 +648,12 @@ class JarvisController extends ChangeNotifier {
     return {
       'name': name,
       'description': desc,
-      'parameters': {
-        'type': 'OBJECT',
-        'properties': props,
-        if (required.isNotEmpty) 'required': required,
-      },
+      if (props.isNotEmpty)
+        'parameters': {
+          'type': 'OBJECT',
+          'properties': props,
+          if (required.isNotEmpty) 'required': required,
+        },
     };
   }
 
@@ -401,21 +672,32 @@ class JarvisController extends ChangeNotifier {
           'query': {'type': 'STRING'},
           'device': _deviceProp,
         }, ['query']),
-        _fn('open_app', 'Bilgisayarda bir uygulama açar (chrome, notepad, calc, explorer, spotify...).', {
+        _fn('open_app',
+            'Bilgisayarda bir uygulama açar (chrome, notepad, calc, explorer, spotify...).', {
           'name': {'type': 'STRING'},
           'device': _deviceProp,
         }, ['name']),
-        _fn('set_alarm', 'Telefonda alarm kurar.', {
+        _fn('set_alarm', 'Belirtilen saate alarm kurar.', {
           'hour': {'type': 'INTEGER'},
           'minute': {'type': 'INTEGER'},
           'label': {'type': 'STRING'},
           'device': _deviceProp,
         }, ['hour', 'minute']),
-        _fn('set_timer', 'Telefonda geri sayım zamanlayıcısı kurar.', {
+        _fn('set_timer', 'Geri sayım zamanlayıcısı kurar.', {
           'seconds': {'type': 'INTEGER'},
           'label': {'type': 'STRING'},
           'device': _deviceProp,
         }, ['seconds']),
+        _fn('add_reminder',
+            'Hatırlatıcı ekler. Zaman için ya in_minutes ya da hour/minute ver; ikisi de yoksa zamansız not olur.',
+            {
+              'text': {'type': 'STRING'},
+              'in_minutes': {'type': 'INTEGER'},
+              'hour': {'type': 'INTEGER'},
+              'minute': {'type': 'INTEGER'},
+            },
+            ['text']),
+        _fn('weather', 'Ayarlardaki şehrin güncel hava durumunu ve tahminini getirir.', {}, []),
         _fn('remember', 'Kullanıcı hakkında kalıcı bir bilgiyi hafızaya kaydeder.', {
           'text': {'type': 'STRING'},
         }, ['text']),
@@ -424,7 +706,7 @@ class JarvisController extends ChangeNotifier {
         }, ['text']),
       ];
 
-  LiveSession createLiveSession() {
+  LiveSession _createLiveSession() {
     return LiveSession(
       apiKey: settings.liveApiKey,
       model: settings.liveModel,
@@ -440,6 +722,8 @@ class JarvisController extends ChangeNotifier {
     );
   }
 
+  // ---------------- Sistem talimatı ----------------
+
   static const _days = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 
   String _fmtNow() {
@@ -452,14 +736,24 @@ class JarvisController extends ChangeNotifier {
     final mem = activeMemory.map((m) => '- ${m.text}').join('\n');
     final other = isDesktop ? 'phone' : 'pc';
     final name = settings.userName.trim();
+    final rem = activeReminders.map((r) {
+      if (r.due == 0) return '- ${r.text}';
+      final d = DateTime.fromMillisecondsSinceEpoch(r.due);
+      String two(int n) => n.toString().padLeft(2, '0');
+      return '- ${two(d.day)}.${two(d.month)} ${two(d.hour)}:${two(d.minute)} ${r.text}';
+    }).join('\n');
     final base = '''
 Sen JARVIS'sin: kullanıcının kişisel yapay zeka asistanı. Kısa, net, samimi ve hafif esprili konuş. Varsayılan dilin Türkçe; kullanıcı başka dilde konuşursa o dilde cevap ver. Cevapların sesli okunacağı için markdown, emoji ve uzun listelerden kaçın.
 ${name.isNotEmpty ? 'Kullanıcının adı: $name.' : ''}
-Şu an: ${_fmtNow()}.
+Şu an: ${_fmtNow()}. Kullanıcının şehri: ${settings.city}.
+${weather != null ? 'Hava: ${weather!.summary}' : ''}
 Çalıştığın cihaz: ${isDesktop ? 'bilgisayar (pc)' : 'telefon (phone)'}. ${linked ? 'Diğer cihaz ($other) bağlı, ona da komut gönderebilirsin.' : 'Diğer cihaz şu an bağlı değil.'}
 
 Kullanıcı hakkında bildiklerin:
 ${mem.isEmpty ? '(henüz bir şey yok)' : mem}
+
+Açık hatırlatıcılar:
+${rem.isEmpty ? '(yok)' : rem}
 ''';
     if (live) {
       final recent = messages.length > 12 ? messages.sublist(messages.length - 12) : messages;
@@ -478,8 +772,9 @@ Kullanılabilir komutlar:
 - {"type":"open_url","url":"https://...","device":"pc|phone"}
 - {"type":"search","query":"...","device":"pc|phone"}
 - {"type":"open_app","name":"chrome","device":"pc"}  (sadece bilgisayarda; örn. chrome, notepad, calc, explorer, spotify)
-- {"type":"set_alarm","hour":7,"minute":30,"label":"...","device":"phone"}
-- {"type":"set_timer","seconds":300,"label":"...","device":"phone"}
+- {"type":"set_alarm","hour":7,"minute":30,"label":"...","device":"pc|phone"}
+- {"type":"set_timer","seconds":300,"label":"...","device":"pc|phone"}
+- {"type":"add_reminder","text":"...","in_minutes":30}  ya da  {"type":"add_reminder","text":"...","hour":18,"minute":0}
 - {"type":"remember","text":"..."}  (kullanıcı hakkında kalıcı bir bilgi öğrendiğinde ya da "bunu hatırla" dediğinde)
 - {"type":"forget","text":"..."}  (kullanıcı bir şeyi unutmanı istediğinde)
 "device" yazmazsan komut bu cihazda çalışır. Gerek yoksa hiç <action> yazma. Komutun teknik detayını kullanıcıya anlatma; sadece ne yaptığını kısaca söyle.
@@ -507,33 +802,63 @@ Kullanılabilir komutlar:
   // ---------------- Ayarlar ----------------
 
   Future<void> saveSettings(Settings s) async {
-    settings = s.copyWith(updatedAt: DateTime.now().millisecondsSinceEpoch);
+    final cityChanged = s.city != settings.city;
+    settings = s.copyWith(updatedAt: _now);
     await _store.saveSettings(settings);
     _broadcast({'type': 'settings', 'settings': settings.toJson()});
+    if (cityChanged) refreshWeather();
     notifyListeners();
   }
 
   Future<void> clearHistory() async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _now;
     _applyClear(now);
     await _persistAll();
     _broadcast({'type': 'clear', 'before': now});
     notifyListeners();
   }
 
-  // ---------------- Ses ----------------
+  // ---------------- Ses (yazılı sohbette sesli okuma) ----------------
+
+  final List<String> _speechQueue = [];
+  bool _speaking = false;
+  int _speechGen = 0;
+
+  void _enqueueSpeech(String text) {
+    final clean = text.replaceAll(RegExp(r'[*#_`>]'), '').trim();
+    if (clean.isEmpty) return;
+    _speechQueue.add(clean);
+    if (!_speaking) _drainSpeech();
+  }
+
+  Future<void> _drainSpeech() async {
+    _speaking = true;
+    final gen = _speechGen;
+    while (_speechQueue.isNotEmpty && gen == _speechGen) {
+      final t = _speechQueue.removeAt(0);
+      try {
+        await _tts.speak(t);
+      } catch (_) {}
+    }
+    if (gen == _speechGen) _speaking = false;
+  }
 
   Future<void> speak(String text) async {
-    if (!settings.speak) return;
-    final clean = text.replaceAll(RegExp(r'[*#_`>]'), '');
-    try {
-      await _tts.speak(clean);
-    } catch (_) {}
+    if (settings.speak) _enqueueSpeech(text);
   }
 
   Future<void> stopSpeaking() async {
+    _speechGen++;
+    _speechQueue.clear();
+    _speaking = false;
     try {
       await _tts.stop();
     } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
   }
 }

@@ -21,6 +21,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _name;
   late final TextEditingController _liveKey;
   late final TextEditingController _liveModel;
+  late final TextEditingController _city;
   late String _voice;
   bool _showKey = false;
 
@@ -48,6 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _name = TextEditingController(text: s.userName);
     _liveKey = TextEditingController(text: s.liveKey);
     _liveModel = TextEditingController(text: s.liveModel);
+    _city = TextEditingController(text: s.city);
     _voice = _voices.containsKey(s.voice) ? s.voice : 'Charon';
   }
 
@@ -58,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _name.dispose();
     _liveKey.dispose();
     _liveModel.dispose();
+    _city.dispose();
     super.dispose();
   }
 
@@ -72,6 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       liveKey: _liveKey.text.trim(),
       liveModel: lm.isEmpty ? Settings.defaultLiveModel : lm,
       voice: _voice,
+      city: _city.text.trim().isEmpty ? Settings.defaultCity : _city.text.trim(),
     ));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -209,6 +213,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 border: OutlineInputBorder(),
               ),
             ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _city,
+              decoration: const InputDecoration(
+                labelText: 'Şehir (hava durumu için)',
+                hintText: Settings.defaultCity,
+                border: OutlineInputBorder(),
+              ),
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Cevapları sesli oku'),
@@ -281,7 +294,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton(
                 onPressed: () =>
                     launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
-                child: const Text('Jarvis v0.2.3 · Güncellemeleri GitHub\'da gör'),
+                child: const Text('Jarvis v0.3.0 · Güncellemeleri GitHub\'da gör'),
               ),
             ),
           ],

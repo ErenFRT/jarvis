@@ -54,6 +54,18 @@ class Store {
   Future<void> saveMemory(List<MemoryItem> list) =>
       _write('memory', list.map((m) => m.toJson()).toList());
 
+  List<Reminder> loadReminders() =>
+      _read(
+        'reminders',
+        (j) => (j as List)
+            .map((e) => Reminder.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      ) ??
+      <Reminder>[];
+
+  Future<void> saveReminders(List<Reminder> list) =>
+      _write('reminders', list.map((m) => m.toJson()).toList());
+
   Pairing? loadPairing() =>
       _read('pairing', (j) => Pairing.fromJson(Map<String, dynamic>.from(j as Map)));
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -18,7 +19,7 @@ class _Turn {
   _Turn(this.role, this.text);
 }
 
-/// Kullanıcının kendi API anahtarıyla yapay zekaya bağlanır.
+/// Kullanıcının kendi API anahtarıyla yapay zekaya bağlanır. Cevaplar akış (stream) halinde gelir.
 class Llm {
   static const providers = {
     'gemini': 'Google Gemini',
@@ -56,113 +57,148 @@ class Llm {
     return out;
   }
 
-  static Future<String> chat(Settings s, String system, List<ChatMessage> history) async {
+  static http.Request _request(Settings s, String system, List<_Turn> turns) {
     final key = s.apiKey.trim();
-    if (key.isEmpty) {
+    final model = modelFor(s);
+    switch (s.provider) {
+      case 'openai':
+        return http.Request('POST', Uri.parse('https://api.openai.com/v1/chat/completions'))
+          ..headers.addAll({'Content-Type': 'application/json', 'Authorization': 'Bearer $key'})
+          ..body = jsonEncode({
+            'model': model,
+            'stream': true,
+            'messages': [
+              {'role': 'system', 'content': system},
+              ...turns.map((t) => {'role': t.role, 'content': t.text}),
+            ],
+          });
+      case 'anthropic':
+        return http.Request('POST', Uri.parse('https://api.anthropic.com/v1/messages'))
+          ..headers.addAll({
+            'content-type': 'application/json',
+            'x-api-key': key,
+            'anthropic-version': '2023-06-01',
+          })
+          ..body = jsonEncode({
+            'model': model,
+            'max_tokens': 1024,
+            'stream': true,
+            'system': system,
+            'messages': turns.map((t) => {'role': t.role, 'content': t.text}).toList(),
+          });
+      default: // gemini
+        return http.Request(
+            'POST',
+            Uri.parse(
+                'https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse'))
+          ..headers.addAll({'Content-Type': 'application/json', 'x-goog-api-key': key})
+          ..body = jsonEncode({
+            'systemInstruction': {
+              'parts': [
+                {'text': system}
+              ]
+            },
+            'contents': turns
+                .map((t) => {
+                      'role': t.role == 'user' ? 'user' : 'model',
+                      'parts': [
+                        {'text': t.text}
+                      ],
+                    })
+                .toList(),
+          });
+    }
+  }
+
+  static String? _deltaText(String provider, dynamic j) {
+    if (j is! Map) return null;
+    switch (provider) {
+      case 'openai':
+        final choices = j['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final d = choices.first['delta'];
+          if (d is Map && d['content'] is String) return d['content'] as String;
+        }
+        return null;
+      case 'anthropic':
+        if (j['type'] == 'error') {
+          throw LlmException('API hatası: ${j['error']?['message'] ?? j}');
+        }
+        if (j['type'] == 'content_block_delta') {
+          final d = j['delta'];
+          if (d is Map && d['type'] == 'text_delta') return d['text'] as String?;
+        }
+        return null;
+      default:
+        final cands = j['candidates'];
+        if (cands is List && cands.isNotEmpty) {
+          final parts = cands.first['content']?['parts'];
+          if (parts is List) {
+            return parts
+                .where((p) => p is Map && p['thought'] != true && p['text'] is String)
+                .map((p) => p['text'] as String)
+                .join();
+          }
+        }
+        return null;
+    }
+  }
+
+  /// Cevabı parça parça (kelime kelime) döndürür.
+  static Stream<String> chatStream(
+      Settings s, String system, List<ChatMessage> history) async* {
+    if (s.apiKey.trim().isEmpty) {
       throw LlmException("API anahtarı girilmemiş. Ayarlar'dan ekle.");
     }
-    final turns = _turns(history);
-    final model = modelFor(s);
-    const timeout = Duration(seconds: 60);
-
+    final client = http.Client();
     try {
-      switch (s.provider) {
-        case 'openai':
-          final r = await http
-              .post(
-                Uri.parse('https://api.openai.com/v1/chat/completions'),
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': 'Bearer $key',
-                },
-                body: jsonEncode({
-                  'model': model,
-                  'messages': [
-                    {'role': 'system', 'content': system},
-                    ...turns.map((t) => {'role': t.role, 'content': t.text}),
-                  ],
-                }),
-              )
-              .timeout(timeout);
-          final j = _check(r);
-          return (j['choices'][0]['message']['content'] as String).trim();
-
-        case 'anthropic':
-          final r = await http
-              .post(
-                Uri.parse('https://api.anthropic.com/v1/messages'),
-                headers: {
-                  'content-type': 'application/json',
-                  'x-api-key': key,
-                  'anthropic-version': '2023-06-01',
-                },
-                body: jsonEncode({
-                  'model': model,
-                  'max_tokens': 1024,
-                  'system': system,
-                  'messages': turns.map((t) => {'role': t.role, 'content': t.text}).toList(),
-                }),
-              )
-              .timeout(timeout);
-          final j = _check(r);
-          final blocks = (j['content'] as List).where((b) => b['type'] == 'text');
-          return blocks.map((b) => b['text'] as String).join('\n').trim();
-
-        default: // gemini
-          final r = await http
-              .post(
-                Uri.parse(
-                    'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent'),
-                headers: {
-                  'Content-Type': 'application/json',
-                  'x-goog-api-key': key,
-                },
-                body: jsonEncode({
-                  'systemInstruction': {
-                    'parts': [
-                      {'text': system}
-                    ]
-                  },
-                  'contents': turns
-                      .map((t) => {
-                            'role': t.role == 'user' ? 'user' : 'model',
-                            'parts': [
-                              {'text': t.text}
-                            ],
-                          })
-                      .toList(),
-                }),
-              )
-              .timeout(timeout);
-          final j = _check(r);
-          final parts = j['candidates'][0]['content']['parts'] as List;
-          return parts.map((p) => (p['text'] ?? '') as String).join('\n').trim();
+      final res = await client
+          .send(_request(s, system, _turns(history)))
+          .timeout(const Duration(seconds: 60));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        final body = await res.stream.bytesToString();
+        _throwFor(res.statusCode, body);
+      }
+      final lines = res.stream.transform(utf8.decoder).transform(const LineSplitter());
+      await for (final line in lines) {
+        if (!line.startsWith('data:')) continue;
+        final data = line.substring(5).trim();
+        if (data.isEmpty || data == '[DONE]') continue;
+        dynamic j;
+        try {
+          j = jsonDecode(data);
+        } catch (_) {
+          continue;
+        }
+        final t = _deltaText(s.provider, j);
+        if (t != null && t.isNotEmpty) yield t;
       }
     } on LlmException {
       rethrow;
     } catch (e) {
       throw LlmException('Yapay zekaya ulaşılamadı: $e');
+    } finally {
+      client.close();
     }
   }
 
-  static dynamic _check(http.Response r) {
-    final body = utf8.decode(r.bodyBytes);
-    if (r.statusCode >= 200 && r.statusCode < 300) return jsonDecode(body);
+  static Never _throwFor(int status, String body) {
     var msg = body;
     try {
       final j = jsonDecode(body);
-      msg = (j['error']['message'] ?? body).toString();
+      final e = j is List && j.isNotEmpty ? j.first['error'] : j['error'];
+      msg = (e?['message'] ?? body).toString();
     } catch (_) {}
-    if (r.statusCode == 401 || r.statusCode == 403) {
-      throw LlmException('API anahtarı geçersiz veya yetkisiz (${r.statusCode}). $msg');
+    if (status == 401 || status == 403) {
+      throw LlmException('API anahtarı geçersiz veya yetkisiz ($status). $msg');
     }
-    if (r.statusCode == 404) {
+    if (status == 404) {
       throw LlmException(
           "Model bulunamadı veya artık kullanılamıyor (404). Ayarlar'da model alanını boş bırak ya da güncel bir model yaz. $msg");
     }
-    if (r.statusCode == 429) {
+    if (status == 429) {
       throw LlmException('Kota/limit doldu (429). Biraz bekleyip tekrar dene. $msg');
     }
-    throw LlmException('API hatası (${r.statusCode}): $msg');
+    throw LlmException('API hatası ($status): $msg');
   }
 }

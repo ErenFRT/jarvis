@@ -26,10 +26,12 @@ API anahtarın sadece senin cihazlarında saklanır; bize ya da başka bir sunuc
 Yapay zekaya istekler doğrudan senin anahtarınla sağlayıcıya gider.
 Ayrıntılar: [Gizlilik Politikası / Privacy Policy](PRIVACY.md)
 
-## Neler yapabiliyor (v0.2)
+## Neler yapabiliyor (v0.3)
 
-- **Canlı sesli sohbet** (Gemini Live): dalga simgesine bas, Jarvis'le telefonda konuşur gibi konuş; sözünü kesebilirsin, güncel bilgiler için Google'da arama yapar
-- Yazılı ve sesli sohbet (Türkçe ses tanıma + sesli cevap)
+- **Pano ekranı**: ortada Jarvis küresi; solda saat, zamanlayıcı ve hatırlatıcılar; sağda hava durumu, takvim ve telefon bağlantısı
+- **Canlı sesli sohbet** (Gemini Live): küreye dokun, Jarvis'le telefonda konuşur gibi konuş; sözünü kesebilirsin, güncel bilgiler için Google'da arama yapar
+- Yazılı sohbet: cevaplar kelime kelime akar, Jarvis cümle cümle sesli okur
+- Hatırlatıcılar ve zamanlayıcı (telefonla eşitlenir)
 - Hafıza: "bunu hatırla: …" dediğin şeyleri iki cihazda da hatırlar
 - Komutlar:
   - Bir siteyi aç, Google'da ara (telefonda ya da bilgisayarda)

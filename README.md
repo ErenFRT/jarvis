@@ -1,0 +1,69 @@
+# JARVIS
+
+Telefon (Android) ve bilgisayar (Windows) için kişisel yapay zeka asistanı.
+Kendi API anahtarını yapıştırırsın, Jarvis'le yazarak ya da konuşarak anlaşırsın.
+Bilgisayardaki Jarvis'in ekranındaki QR kodu telefonla okutunca **iki cihaz aynı Jarvis olur**:
+ayarlar, API anahtarı, sohbet geçmişi ve Jarvis'in hafızası ortak olur, cihazlar birbirine komut verebilir.
+
+## İndir
+
+[Releases](https://github.com/ErenFRT/jarvis/releases/latest) sayfasından:
+
+- **Jarvis-android.apk**: telefona kur (bilinmeyen kaynaklara izin vermen gerekebilir)
+- **Jarvis-windows.zip**: klasöre çıkar, `jarvis.exe`'yi çalıştır
+
+## Kurulum
+
+1. Jarvis'i aç → **Ayarlar** → sağlayıcıyı seç ve API anahtarını yapıştır.
+   - Google Gemini: ücretsiz anahtar → https://aistudio.google.com/apikey
+   - OpenAI: https://platform.openai.com/api-keys
+   - Anthropic Claude: https://console.anthropic.com/settings/keys
+2. **Telefonu bağlamak için:** Bilgisayardaki Jarvis'te sağ üstteki QR simgesine bas.
+   Telefonda Jarvis yoksa ilk QR'ı okutup APK'yı indir. Sonra telefondaki Jarvis'te QR simgesine basıp ikinci QR'ı okut.
+   İki cihaz **aynı Wi-Fi ağında** olmalı. Windows güvenlik duvarı sorarsa izin ver.
+
+API anahtarın sadece senin cihazlarında saklanır; bize ya da başka bir sunucuya gönderilmez.
+Yapay zekaya istekler doğrudan senin anahtarınla sağlayıcıya gider.
+
+## Neler yapabiliyor (v0.1)
+
+- Yazılı ve sesli sohbet (Türkçe ses tanıma + sesli cevap)
+- Hafıza: "bunu hatırla: …" dediğin şeyleri iki cihazda da hatırlar
+- Komutlar:
+  - Bir siteyi aç, Google'da ara (telefonda ya da bilgisayarda)
+  - Bilgisayarda uygulama aç (Chrome, Not Defteri, Hesap Makinesi, Spotify…)
+  - Telefonda alarm ve zamanlayıcı kur
+  - Telefondan bilgisayara komut: "bilgisayarda YouTube'u aç"
+
+## Yol haritası
+
+- [ ] "Hey Jarvis" ile uyandırma
+- [ ] Gerçek zamanlı sesli sohbet (Gemini Live)
+- [ ] Bilgisayarda daha fazla kontrol (ses seviyesi, dosya arama, kapatma/uyku)
+- [ ] Telefonda daha fazla kontrol (arama, mesaj, hatırlatıcı)
+- [ ] Uygulama içi güncelleme kontrolü
+- [ ] Google Play sürümü
+
+## Geliştirme
+
+Flutter projesi. Platform klasörleri (android/windows) ilk derlemede oluşturulur:
+
+```bash
+flutter create --org com.tuncerstudio --project-name jarvis --platforms=android,windows .
+flutter pub get
+flutter run
+```
+
+`v0.1.0` gibi bir etiket gönderildiğinde GitHub Actions APK ve Windows sürümünü derleyip Releases'a koyar:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+### Mimari
+
+- `lib/controller.dart`: sohbet, hafıza, ses, eşitleme mantığı
+- `lib/llm.dart`: Gemini / OpenAI / Claude bağlantısı (kullanıcının anahtarıyla)
+- `lib/actions.dart`: yapay zekanın `<action>{...}</action>` komutlarını çalıştırır
+- `lib/sync.dart`: yerel ağ eşleşmesi (bilgisayar WebSocket sunucusu, telefon istemci, port 47800)
+- `lib/screens/`: arayüz

@@ -1,0 +1,69 @@
+name: Build
+
+# main'e her push'ta derler (Actions sekmesinden indirilebilir).
+# "v0.1.0" gibi bir etiket (tag) atınca APK + Windows sürümünü Releases'a koyar.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Eksik platform dosyalarını oluştur
+        run: flutter create --org com.tuncerstudio --project-name jarvis --platforms=android .
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build apk --release
+      - run: flutter build appbundle --release
+      - run: |
+          mv build/app/outputs/flutter-apk/app-release.apk Jarvis-android.apk
+          mv build/app/outputs/bundle/release/app-release.aab Jarvis-android.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-android
+          path: |
+            Jarvis-android.apk
+            Jarvis-android.aab
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Jarvis-android.apk
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Eksik platform dosyalarını oluştur
+        run: flutter create --org com.tuncerstudio --project-name jarvis --platforms=windows .
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Jarvis-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-windows
+          path: Jarvis-windows.zip
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Jarvis-windows.zip

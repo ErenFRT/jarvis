@@ -1,0 +1,230 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../controller.dart';
+import '../llm.dart';
+
+class SettingsScreen extends StatefulWidget {
+  final JarvisController c;
+  const SettingsScreen({super.key, required this.c});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late String _provider;
+  late bool _speak;
+  late final TextEditingController _key;
+  late final TextEditingController _model;
+  late final TextEditingController _name;
+  bool _showKey = false;
+
+  JarvisController get c => widget.c;
+
+  @override
+  void initState() {
+    super.initState();
+    final s = c.settings;
+    _provider = Llm.providers.containsKey(s.provider) ? s.provider : 'gemini';
+    _speak = s.speak;
+    _key = TextEditingController(text: s.apiKey);
+    _model = TextEditingController(text: s.model);
+    _name = TextEditingController(text: s.userName);
+  }
+
+  @override
+  void dispose() {
+    _key.dispose();
+    _model.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    await c.saveSettings(c.settings.copyWith(
+      provider: _provider,
+      apiKey: _key.text.trim(),
+      model: _model.text.trim(),
+      userName: _name.text.trim(),
+      speak: _speak,
+    ));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(c.linked ? 'Kaydedildi ve diğer cihaza gönderildi.' : 'Kaydedildi.'),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Ayarlar'),
+        actions: [
+          TextButton.icon(onPressed: _save, icon: const Icon(Icons.save), label: const Text('Kaydet')),
+        ],
+      ),
+      body: ListenableBuilder(
+        listenable: c,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const _Header('Yapay zeka'),
+            Row(
+              children: [
+                const Text('Sağlayıcı:  '),
+                DropdownButton<String>(
+                  value: _provider,
+                  items: Llm.providers.entries
+                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _provider = v ?? 'gemini'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _key,
+              obscureText: !_showKey,
+              decoration: InputDecoration(
+                labelText: 'API anahtarı',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  icon: Icon(_showKey ? Icons.visibility_off : Icons.visibility),
+                  onPressed: () => setState(() => _showKey = !_showKey),
+                ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => launchUrl(Uri.parse(Llm.keyUrls[_provider]!),
+                    mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: Text(_provider == 'gemini'
+                    ? 'Ücretsiz Gemini anahtarı al'
+                    : 'API anahtarı nereden alınır?'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _model,
+              decoration: InputDecoration(
+                labelText: 'Model (boş bırakılabilir)',
+                hintText: Llm.defaultModels[_provider],
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Anahtar sadece bu cihazda ve eşleştiğin cihazlarda saklanır; başka hiçbir yere gönderilmez.',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            const _Header('Sen'),
+            TextField(
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'Sana nasıl hitap etsin?',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Cevapları sesli oku'),
+              value: _speak,
+              onChanged: (v) => setState(() => _speak = v),
+            ),
+            const _Header('Jarvis\'in hafızası'),
+            if (c.activeMemory.isEmpty)
+              const Text(
+                'Henüz bir şey hatırlamıyor. Ona "bunu hatırla: …" diyebilirsin.',
+                style: TextStyle(color: Colors.white54),
+              ),
+            for (final m in c.activeMemory)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.memory),
+                title: Text(m.text),
+                trailing: IconButton(
+                  tooltip: 'Unut',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => c.deleteMemory(m.id),
+                ),
+              ),
+            const _Header('Eşleşme'),
+            if (c.isDesktop)
+              Text(c.linked
+                  ? 'Bağlı telefon: ${c.host?.clientCount ?? 0}'
+                  : 'Bağlı telefon yok. Ana ekrandaki QR simgesinden eşleştirebilirsin.')
+            else if (c.pairing == null)
+              const Text('Bir bilgisayarla eşleşmedin. Ana ekrandaki QR simgesine bas.')
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(c.linked
+                        ? 'Bilgisayara bağlı.'
+                        : 'Eşleşti ama şu an bağlı değil (aynı Wi-Fi\'da mısın?).'),
+                  ),
+                  TextButton(onPressed: c.unpair, child: const Text('Eşleşmeyi kaldır')),
+                ],
+              ),
+            const _Header('Sohbet'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Sohbet geçmişi silinsin mi?'),
+                      content: const Text(
+                          'Eşleşmiş tüm cihazlardan silinir. Hafıza silinmez.'),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('Vazgeç')),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(ctx, true), child: const Text('Sil')),
+                      ],
+                    ),
+                  );
+                  if (ok == true) await c.clearHistory();
+                },
+                icon: const Icon(Icons.delete_sweep),
+                label: const Text('Sohbet geçmişini sil'),
+              ),
+            ),
+            const SizedBox(height: 24),
+            Center(
+              child: TextButton(
+                onPressed: () =>
+                    launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
+                child: const Text('Jarvis v0.1 · Güncellemeleri GitHub\'da gör'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  final String text;
+  const _Header(this.text);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 24, bottom: 8),
+        child: Text(
+          text.toUpperCase(),
+          style: TextStyle(
+            letterSpacing: 2,
+            fontSize: 12,
+            color: Theme.of(context).colorScheme.primary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+}

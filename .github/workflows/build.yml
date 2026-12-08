@@ -52,6 +52,11 @@ jobs:
           cache: true
       - name: Eksik platform dosyalarını oluştur
         run: flutter create --org com.tuncerstudio --project-name jarvis --platforms=windows .
+      - name: Pencere başlığı
+        shell: pwsh
+        run: |
+          (Get-Content windows/runner/main.cpp) -replace 'L"jarvis"', 'L"Jarvis"' | Set-Content windows/runner/main.cpp
+          (Get-Content windows/runner/Runner.rc) -replace '"jarvis"', '"Jarvis"' | Set-Content windows/runner/Runner.rc
       - run: flutter pub get
       - run: flutter build windows --release
       - name: Visual C++ çalışma dosyalarını ekle

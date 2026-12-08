@@ -27,8 +27,8 @@ class Llm {
   };
 
   static const defaultModels = {
-    'gemini': 'gemini-2.5-flash',
-    'openai': 'gpt-4o-mini',
+    'gemini': 'gemini-3.5-flash-lite',
+    'openai': 'gpt-5.4-mini',
     'anthropic': 'claude-sonnet-5-5',
   };
 
@@ -155,6 +155,10 @@ class Llm {
     } catch (_) {}
     if (r.statusCode == 401 || r.statusCode == 403) {
       throw LlmException('API anahtarı geçersiz veya yetkisiz (${r.statusCode}). $msg');
+    }
+    if (r.statusCode == 404) {
+      throw LlmException(
+          "Model bulunamadı veya artık kullanılamıyor (404). Ayarlar'da model alanını boş bırak ya da güncel bir model yaz. $msg");
     }
     if (r.statusCode == 429) {
       throw LlmException('Kota/limit doldu (429). Biraz bekleyip tekrar dene. $msg');

@@ -252,10 +252,12 @@ class _StatusChip extends StatelessWidget {
     final String label;
     if (linked) {
       label = isDesktop ? 'Telefon bağlı' : 'PC bağlı';
-    } else if (!isDesktop && !paired) {
+    } else if (isDesktop) {
+      label = 'Telefon bağlı değil';
+    } else if (!paired) {
       label = 'Eşleşmedi';
     } else {
-      label = 'Bağlı değil';
+      label = 'PC bağlı değil';
     }
     return Row(
       mainAxisSize: MainAxisSize.min,

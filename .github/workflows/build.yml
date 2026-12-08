@@ -30,6 +30,8 @@ jobs:
       - name: Eksik platform dosyalarını oluştur
         run: flutter create --org com.tuncerstudio --project-name jarvis --platforms=android .
       - run: flutter pub get
+      - name: Testler için ses kütüphanesi
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: flutter test
       - run: flutter build apk --release
       - run: flutter build appbundle --release

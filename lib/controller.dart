@@ -873,6 +873,7 @@ class JarvisController extends ChangeNotifier {
     }
     CrashGuard.mark('Sesli sohbet başlatılıyor');
     await stopSpeaking();
+    CrashGuard.mark('Sesli sohbet hazırlanıyor');
     final s = _createLiveSession(greet: greet);
     s.micMuted = micMuted;
     live = s;
@@ -1161,26 +1162,37 @@ Kullanılabilir komutlar:
     if (!_speaking) _drainSpeech();
   }
 
+  bool _ttsActive = false; // okuma motoru konuşmaya başladı mı (durdurulacak bir şey var mı)
+
   Future<void> _drainSpeech() async {
     _speaking = true;
     final gen = _speechGen;
     while (_speechQueue.isNotEmpty && gen == _speechGen) {
       final t = _speechQueue.removeAt(0);
       try {
+        _ttsActive = true;
         await _tts.speak(t);
       } catch (_) {}
     }
-    if (gen == _speechGen) _speaking = false;
+    if (gen == _speechGen) {
+      _speaking = false;
+      _ttsActive = false;
+    }
   }
 
   Future<void> speak(String text) async {
     if (settings.speak) _enqueueSpeech(text);
   }
 
+  /// Okumayı keser. Windows'ta konuşmayan okuma motorunu durdurmak uygulamayı çökertiyor,
+  /// bu yüzden sadece gerçekten okuma yapılıyorsa durdururuz.
   Future<void> stopSpeaking() async {
     _speechGen++;
     _speechQueue.clear();
     _speaking = false;
+    if (!_ttsActive) return;
+    _ttsActive = false;
+    CrashGuard.log('Sesli okuma durduruluyor');
     try {
       await _tts.stop();
     } catch (_) {}

@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 import 'actions.dart';
@@ -97,6 +99,15 @@ class JarvisController extends ChangeNotifier {
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     refreshWeather();
     _checkPreviousCrash();
+    // Pencere normal kapatılırken kara kutuyu temizle (çökme sanılmasın).
+    _lifecycle = AppLifecycleListener(onExitRequested: () async {
+      try {
+        await stopLive();
+      } catch (_) {}
+      CrashGuard.clear();
+      CrashGuard.log('Jarvis normal şekilde kapatıldı');
+      return AppExitResponse.exit;
+    });
     notifyListeners();
     // Açılışta mikrofonu kendiliğinden aç (önceki açılışta çökme olduysa bu sefer açma).
     if (autoListen && lastCrash == null && liveBlocker() == null) {
@@ -115,20 +126,42 @@ class JarvisController extends ChangeNotifier {
 
   int get micMode => _store.getInt('mic_mode2');
 
-  /// Önceki açılışta sesli sohbet çöktüyse kullanıcıya söyler ve gerekirse mikrofon ayarını değiştirir.
+  /// Önceki açılışta sesli sohbet çöktüyse kullanıcıya söyler ve ses profilini değiştirir.
   void _checkPreviousCrash() {
+    CrashGuard.log('--- Jarvis açıldı · ${Platform.operatingSystemVersion} · '
+        'mfplat.dll: ${_mfPresent() ? 'var' : 'YOK'} · profil ${micMode + 1}');
     final step = CrashGuard.pending();
     CrashGuard.clear();
-    if (step == null || step.isEmpty || step == 'Sohbet sırasında') return;
+    if (step == null || step.isEmpty) return;
     lastCrash = step;
+    CrashGuard.log('ÖNCEKİ ÇÖKME: $step');
     var msg = 'Önceki denemede sesli sohbet "$step" aşamasında kapandı.';
-    if (step.startsWith('Mikrofon')) {
+    if (isDesktop) {
       final next = (micMode + 1) % micModes.length;
       _store.setInt('mic_mode2', next);
-      msg += ' Bu sefer farklı bir mikrofon ayarı (ayar ${next + 1}) deneyeceğim.';
+      msg += ' Bu sefer ses profili ${next + 1} ile deneyeceğim. Küreye dokunarak başlat.';
     }
     Future<void>.delayed(const Duration(seconds: 1), () => _notice(msg));
   }
+
+  bool _mfPresent() {
+    if (!Platform.isWindows) return true;
+    try {
+      final root = Platform.environment['WINDIR'] ?? r'C:\Windows';
+      return File('$root\\System32\\mfplat.dll').existsSync();
+    } catch (_) {
+      return true;
+    }
+  }
+
+  bool get mediaFoundationMissing => !_mfPresent();
+
+  String diagnostics() =>
+      'Jarvis tanılama\n${Platform.operatingSystemVersion}\n'
+      'Media Foundation: ${_mfPresent() ? 'var' : 'YOK (Windows N sürümü olabilir)'}\n'
+      'Ses profili: ${micMode + 1}\n\n${CrashGuard.readLog()}';
+
+  AppLifecycleListener? _lifecycle;
 
   Future<void> setMicMode(int m) async {
     await _store.setInt('mic_mode2', m);
@@ -939,6 +972,7 @@ Kullanılabilir komutlar:
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _ticker?.cancel();
     super.dispose();
   }

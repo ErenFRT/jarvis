@@ -28,9 +28,9 @@ class HudCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(
-        color: const Color(0xCC0B1322),
+        color: const Color(0xCC041414),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0x3300D1FF)),
+        border: Border.all(color: const Color(0x3300D4C0)),
         boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 16)],
       ),
       child: Column(
@@ -38,6 +38,8 @@ class HudCard extends StatelessWidget {
         children: [
           Row(
             children: [
+              Container(width: 3, height: 12, color: jarvisOrange),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   title.toUpperCase(),
@@ -137,7 +139,7 @@ class TimerCard extends StatelessWidget {
                 Text(
                   '${_two(left ~/ 60000)}:${_two((left ~/ 1000) % 60)}',
                   style: const TextStyle(
-                      fontSize: 40, fontWeight: FontWeight.w300, color: jarvisCyanColor),
+                      fontSize: 40, fontWeight: FontWeight.w300, color: jarvisOrange),
                 ),
                 if (c.timerLabel.isNotEmpty)
                   Text(c.timerLabel, style: const TextStyle(color: Colors.white60)),
@@ -400,7 +402,7 @@ class LinkCard extends StatelessWidget {
       child: Row(
         children: [
           Icon(c.isDesktop ? Icons.smartphone : Icons.computer,
-              color: c.linked ? const Color(0xFF3DDC97) : Colors.white38),
+              color: c.linked ? const Color(0xFF00FF88) : Colors.white38),
           const SizedBox(width: 10),
           Expanded(child: Text(text)),
           TextButton(

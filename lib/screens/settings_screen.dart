@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../controller.dart';
@@ -218,13 +219,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             if (c.isDesktop)
             Row(
               children: [
-                const Expanded(child: Text('Mikrofon ayarı')),
+                const Expanded(child: Text('Ses profili')),
                 DropdownButton<int>(
                   value: c.micMode.clamp(0, 2),
                   items: const [
-                    DropdownMenuItem(value: 0, child: Text('1 · miniaudio (önerilen)')),
-                    DropdownMenuItem(value: 1, child: Text('2 · Windows MF 16 kHz')),
-                    DropdownMenuItem(value: 2, child: Text('3 · Windows MF 48 kHz')),
+                    DropdownMenuItem(value: 0, child: Text('1 · Standart')),
+                    DropdownMenuItem(value: 1, child: Text('2 · Güvenli (48 kHz)')),
+                    DropdownMenuItem(value: 2, child: Text('3 · Windows MF mikrofon')),
                   ],
                   onChanged: (v) => c.setMicMode(v ?? 0),
                 ),
@@ -233,6 +234,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
             if (c.lastCrash != null)
               Text('Son çökme: ${c.lastCrash}',
                   style: const TextStyle(color: Colors.orangeAccent, fontSize: 12)),
+            if (c.mediaFoundationMissing)
+              const Text(
+                'Bu Windows\'ta Media Foundation yok (N sürümü olabilir). Ayarlar > Uygulamalar > İsteğe bağlı özellikler > "Medya Özellik Paketi"ni kurman önerilir.',
+                style: TextStyle(color: Colors.orangeAccent, fontSize: 12),
+              ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.bug_report_outlined, size: 18),
+                label: const Text('Tanılama günlüğü'),
+                onPressed: () {
+                  final text = c.diagnostics();
+                  showDialog<void>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Tanılama günlüğü'),
+                      content: SizedBox(
+                        width: 560,
+                        height: 380,
+                        child: SingleChildScrollView(
+                          reverse: true,
+                          child: SelectableText(text,
+                              style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                        ),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () async {
+                            await Clipboard.setData(ClipboardData(text: text));
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                          child: const Text('Kopyala'),
+                        ),
+                        TextButton(
+                            onPressed: () => Navigator.pop(ctx), child: const Text('Kapat')),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
             const _Header('Sen'),
             TextField(
               controller: _name,

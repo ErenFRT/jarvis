@@ -14,13 +14,38 @@ enum LiveState { idle, connecting, listening, speaking, error }
 /// Yerel ses bileşenleri (mikrofon/hoparlör) uygulamayı çökertirse, hangi adımda
 /// çöktüğünü bir sonraki açılışta bilmek için adımları diske yazar.
 class CrashGuard {
-  static File get _f => File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}jarvis_live_step.txt');
+  static String get _dir => Directory.systemTemp.path;
+  static File get _f => File('$_dir${Platform.pathSeparator}jarvis_live_step.txt');
+  static File get _log => File('$_dir${Platform.pathSeparator}jarvis_log.txt');
 
   static void mark(String step) {
     try {
       _f.writeAsStringSync(step, flush: true);
     } catch (_) {}
+    log(step);
+  }
+
+  /// Tanılama günlüğüne satır ekler (her satır hemen diske yazılır).
+  static void log(String line) {
+    try {
+      final n = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final ts = '${two(n.hour)}:${two(n.minute)}:${two(n.second)}.${n.millisecond.toString().padLeft(3, '0')}';
+      final f = _log;
+      if (f.existsSync() && f.lengthSync() > 64 * 1024) {
+        final lines = f.readAsLinesSync();
+        f.writeAsStringSync('${lines.skip(lines.length - 200).join('\n')}\n', flush: true);
+      }
+      f.writeAsStringSync('$ts  $line\n', mode: FileMode.append, flush: true);
+    } catch (_) {}
+  }
+
+  static String readLog() {
+    try {
+      return _log.existsSync() ? _log.readAsStringSync() : '';
+    } catch (_) {
+      return '';
+    }
   }
 
   static void clear() {
@@ -38,15 +63,15 @@ class CrashGuard {
   }
 }
 
-/// Bilgisayar mikrofon ayarları:
-/// 0 = miniaudio motoru, 16 kHz mono (varsayılan, ses çalmayla aynı motor)
-/// 1 = Windows Media Foundation, 16 kHz mono
-/// 2 = Windows Media Foundation, 48 kHz stereo + kendi dönüşümümüz
+/// Bilgisayar ses profilleri (mikrofon + hoparlör):
+/// 0 = miniaudio mikrofon 16 kHz, hoparlör varsayılan
+/// 1 = miniaudio mikrofon 48 kHz stereo (+ kendi dönüşümümüz), hoparlör güvenli mod
+/// 2 = Windows Media Foundation mikrofon 16 kHz, hoparlör güvenli mod
 /// Telefonda her zaman Android kaydedici (yankı engellemeli) kullanılır.
 const micModes = [
-  (engine: 'miniaudio', rate: 16000, ch: 1),
-  (engine: 'mf', rate: 16000, ch: 1),
-  (engine: 'mf', rate: 48000, ch: 2),
+  (engine: 'miniaudio', rate: 16000, ch: 1, safePlay: false),
+  (engine: 'miniaudio', rate: 48000, ch: 2, safePlay: true),
+  (engine: 'mf', rate: 16000, ch: 1, safePlay: true),
 ];
 
 typedef LiveToolHandler = Future<String> Function(String name, Map<String, dynamic> args);
@@ -135,8 +160,13 @@ class LiveSession extends ChangeNotifier {
     _set(LiveState.connecting);
     try {
       if (!SoLoud.instance.isInitialized) {
-        CrashGuard.mark('Hoparlör (ses çıkışı) başlatılırken');
-        await SoLoud.instance.init();
+        CrashGuard.mark('Hoparlör (ses çıkışı) başlatılırken (profil ${micMode + 1})');
+        if (_safePlay) {
+          await SoLoud.instance.init(sampleRate: 48000, bufferSize: 4096, lowLatency: false);
+        } else {
+          await SoLoud.instance.init();
+        }
+        CrashGuard.log('Hoparlör hazır');
       }
     } catch (e) {
       await _fail('Ses çıkışı başlatılamadı: $e');
@@ -231,6 +261,7 @@ class LiveSession extends ChangeNotifier {
 
   void _onClosed(WebSocket ws) {
     if (!identical(ws, _ws) || _closing) return;
+    CrashGuard.log('Gemini bağlantısı kapandı: ${ws.closeCode} ${ws.closeReason ?? ''}');
     if (!_setupDone) {
       final reason = (ws.closeReason ?? '').trim();
       _fail(reason.isEmpty
@@ -276,6 +307,7 @@ class LiveSession extends ChangeNotifier {
     }
 
     if (m.containsKey('setupComplete')) {
+      CrashGuard.log('Gemini bağlantısı hazır');
       _setupDone = true;
       _set(LiveState.listening);
       if (!_greeted && greeting.isNotEmpty) {
@@ -375,6 +407,9 @@ class LiveSession extends ChangeNotifier {
 
   // ---------------- Mikrofon ----------------
 
+  bool get _safePlay =>
+      !Platform.isAndroid && micModes[micMode.clamp(0, micModes.length - 1)].safePlay;
+
   bool _micOk = false;
   bool _playedOnce = false;
   Uint8List _carry = Uint8List(0);
@@ -401,7 +436,7 @@ class LiveSession extends ChangeNotifier {
     }
 
     final mode = micModes[micMode.clamp(0, micModes.length - 1)];
-    CrashGuard.mark('Mikrofon başlatılırken (ayar ${micMode + 1})');
+    CrashGuard.mark('Mikrofon başlatılırken (profil ${micMode + 1})');
     if (mode.engine == 'miniaudio') {
       final rec = fr.Recorder.instance;
       await rec.init(
@@ -422,13 +457,13 @@ class LiveSession extends ChangeNotifier {
       ));
       _micSub = stream.listen((raw) => _onMic(raw, mode.rate, mode.ch));
     }
-    CrashGuard.mark('Mikrofondan ilk ses beklenirken (ayar ${micMode + 1})');
+    CrashGuard.mark('Mikrofondan ilk ses beklenirken (profil ${micMode + 1})');
   }
 
   void _onMic(Uint8List raw, int rate, int ch) {
     if (!_micOk) {
       _micOk = true;
-      CrashGuard.mark('Sohbet sırasında');
+      CrashGuard.mark('Mikrofon çalışıyor; sohbet sırasında (profil ${micMode + 1})');
     }
     final chunk = (rate == 16000 && ch == 1) ? raw : _toMono16k(raw, rate, ch);
     if (_ws == null || !_setupDone || chunk.isEmpty || micMuted) return;
@@ -475,15 +510,15 @@ class LiveSession extends ChangeNotifier {
           sampleRate: 24000,
           channels: Channels.mono,
           format: BufferType.s16le,
-          bufferingType: BufferingType.released,
-          bufferingTimeNeeds: 0.1,
+          bufferingType: _safePlay ? BufferingType.preserved : BufferingType.released,
+          bufferingTimeNeeds: _safePlay ? 0.3 : 0.1,
         );
         _src = src;
         SoLoud.instance.addAudioDataStream(src, pcm);
         _handle = SoLoud.instance.play(src);
         if (!_playedOnce) {
           _playedOnce = true;
-          CrashGuard.mark('Sohbet sırasında');
+          CrashGuard.mark("Jarvis'in sesi çalıyor; sohbet sırasında (profil ${micMode + 1})");
         }
       } else {
         SoLoud.instance.addAudioDataStream(src, pcm);
@@ -587,6 +622,7 @@ class LiveSession extends ChangeNotifier {
 
   Future<void> _fail(String msg) async {
     error = msg;
+    CrashGuard.log('HATA: $msg');
     await _cleanup();
     CrashGuard.clear();
     state = LiveState.error;
@@ -596,6 +632,7 @@ class LiveSession extends ChangeNotifier {
   Future<void> stop() async {
     await _cleanup();
     CrashGuard.clear();
+    CrashGuard.log('Sesli sohbet normal şekilde kapatıldı');
     state = LiveState.idle;
     _notify();
   }

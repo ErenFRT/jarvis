@@ -153,7 +153,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       : (c.micMuted ? 'Mikrofonu aç' : 'Mikrofonu kapat'),
                   icon: Icon(
                     c.live != null && !c.micMuted ? Icons.mic : Icons.mic_off,
-                    color: c.live != null && !c.micMuted ? const Color(0xFF3DDC97) : null,
+                    color: c.live != null && !c.micMuted ? const Color(0xFF00FF88) : null,
                   ),
                   onPressed: c.toggleMic,
                 ),
@@ -185,7 +185,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             endDrawer: wide
                 ? null
                 : Drawer(
-                    backgroundColor: const Color(0xFF070B14),
+                    backgroundColor: const Color(0xFF020C0C),
                     child: SafeArea(
                       child: ListView(
                         padding: const EdgeInsets.all(14),
@@ -198,7 +198,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 gradient: RadialGradient(
                   center: Alignment(0, -0.2),
                   radius: 1.1,
-                  colors: [Color(0xFF0C1A2B), Color(0xFF05080F)],
+                  colors: [Color(0xFF062626), Color(0xFF020A0A)],
                 ),
               ),
               child: SafeArea(
@@ -342,15 +342,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     fillColor: const Color(0x14FFFFFF),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0x1F00D1FF)),
+                      borderSide: const BorderSide(color: Color(0x1F00D4C0)),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0x1F00D1FF)),
+                      borderSide: const BorderSide(color: Color(0x1F00D4C0)),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: Color(0x6600D1FF)),
+                      borderSide: const BorderSide(color: Color(0x6600D4C0)),
                     ),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   ),
@@ -483,9 +483,9 @@ class _Bubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: user ? const Color(0xFF0E4A5C) : const Color(0xCC0F1828),
+          color: user ? const Color(0xFF0A3A36) : const Color(0xCC061818),
           borderRadius: BorderRadius.circular(16),
-          border: user ? null : Border.all(color: const Color(0x3300D1FF)),
+          border: user ? null : Border.all(color: const Color(0x3300D4C0)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

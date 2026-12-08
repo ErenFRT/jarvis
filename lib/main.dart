@@ -10,7 +10,7 @@ Future<void> main() async {
   runApp(JarvisApp(controller: controller));
 }
 
-const jarvisCyan = Color(0xFF00D1FF);
+const jarvisCyan = Color(0xFF00D4C0);
 
 class JarvisApp extends StatelessWidget {
   final JarvisController controller;
@@ -27,9 +27,9 @@ class JarvisApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(
           seedColor: jarvisCyan,
           brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF070B14),
-        appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF0B1220)),
+        ).copyWith(primary: jarvisCyan, secondary: const Color(0xFFFF6600)),
+        scaffoldBackgroundColor: const Color(0xFF020C0C),
+        appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF031010)),
       ),
       home: HomeScreen(c: controller),
     );

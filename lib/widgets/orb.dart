@@ -4,20 +4,21 @@ import 'package:flutter/material.dart';
 
 import '../live.dart';
 
-const jarvisCyanColor = Color(0xFF00D1FF);
+const jarvisCyanColor = Color(0xFF00D4C0);
+const jarvisOrange = Color(0xFFFF6600);
 
 Color orbColor(LiveState? st) {
   switch (st) {
     case LiveState.speaking:
       return jarvisCyanColor;
     case LiveState.listening:
-      return const Color(0xFF3DDC97);
+      return const Color(0xFF00FF88);
     case LiveState.connecting:
-      return const Color(0xFFFFC857);
+      return const Color(0xFFFF9900);
     case LiveState.error:
       return Colors.redAccent;
     default:
-      return const Color(0xFF2E8FB0);
+      return const Color(0xFF0A8A80);
   }
 }
 
@@ -80,7 +81,7 @@ class _JarvisOrbState extends State<JarvisOrb> with SingleTickerProviderStateMix
             final st = s?.state;
             final active = s != null && st != LiveState.error && st != LiveState.idle;
             var color = orbColor(st);
-            if (widget.sleeping) color = const Color(0xFF34404F);
+            if (widget.sleeping) color = const Color(0xFF1E3A38);
             if (widget.muted && st == LiveState.listening) color = const Color(0xFF8A94A6);
             return SizedBox(
               width: widget.size,
@@ -140,6 +141,19 @@ class _OrbPainter extends CustomPainter {
       canvas.drawArc(rect, start, pi * 0.85, false, paint);
       canvas.drawArc(rect, start + pi, pi * 0.45, false, paint);
     }
+
+    // Turuncu vurgu yayı (Iron Man hissi)
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: r * 0.86),
+      -t * 2 * pi * (active ? 1.2 : 0.4),
+      pi * 0.35,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 2.4
+        ..color = jarvisOrange.withAlpha(active ? 220 : 110),
+    );
 
     // İnce dış çember (HUD hissi)
     canvas.drawCircle(

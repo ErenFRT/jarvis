@@ -1,12 +1,15 @@
 name: Build
 
-# main'e her push'ta derler (Actions sekmesinden indirilebilir).
-# "v0.1.0" gibi bir etiket (tag) atınca APK + Windows sürümünü Releases'a koyar.
+# main'e her push'ta APK + Windows sürümünü derler ve pubspec.yaml'daki
+# sürüm numarasıyla (örn. v0.2.0) Releases sayfasına koyar.
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -39,11 +42,6 @@ jobs:
           path: |
             Jarvis-android.apk
             Jarvis-android.aab
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: Jarvis-android.apk
-
   windows:
     runs-on: windows-latest
     steps:
@@ -63,7 +61,25 @@ jobs:
         with:
           name: jarvis-windows
           path: Jarvis-windows.zip
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sürüm numarası
+        id: v
+        run: echo "version=v$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
         with:
-          files: Jarvis-windows.zip
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.v.outputs.version }}
+          name: Jarvis ${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: |
+            dist/Jarvis-android.apk
+            dist/Jarvis-windows.zip

@@ -56,11 +56,7 @@ flutter pub get
 flutter run
 ```
 
-`v0.1.0` gibi bir etiket gönderildiğinde GitHub Actions APK ve Windows sürümünü derleyip Releases'a koyar:
-
-```bash
-git tag v0.1.0 && git push origin v0.1.0
-```
+main'e her güncellemede GitHub Actions APK ve Windows sürümünü derler ve `pubspec.yaml`'daki sürüm numarasıyla (örn. `v0.2.0`) Releases'a koyar. Yeni bir sürüm yayınlamak için `version:` satırını artırman yeterli.
 
 ### Mimari
 

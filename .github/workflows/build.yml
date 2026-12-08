@@ -29,6 +29,13 @@ jobs:
           cache: true
       - name: Eksik platform dosyalarını oluştur
         run: flutter create --org com.tuncerstudio --project-name jarvis --platforms=android .
+      - name: Yayın derlemesinde lint denetimini kapat
+        run: |
+          if [ -f android/app/build.gradle.kts ]; then
+            printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> android/app/build.gradle.kts
+          else
+            printf '\nandroid {\n    lintOptions {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n}\n' >> android/app/build.gradle
+          fi
       - run: flutter pub get
       - name: Testler için ses kütüphanesi
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev

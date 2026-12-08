@@ -79,6 +79,10 @@ class Settings {
   final String model; // boşsa varsayılan model
   final String userName;
   final bool speak;
+  // Canlı (gerçek zamanlı) sesli sohbet — Gemini Live
+  final String liveKey; // sağlayıcı Gemini değilse canlı sohbet için ayrı Gemini anahtarı
+  final String liveModel;
+  final String voice;
   final int updatedAt;
 
   const Settings({
@@ -87,8 +91,14 @@ class Settings {
     required this.model,
     required this.userName,
     required this.speak,
+    required this.liveKey,
+    required this.liveModel,
+    required this.voice,
     required this.updatedAt,
   });
+
+  static const defaultLiveModel = 'gemini-3.8-live';
+  static const defaultVoice = 'Charon';
 
   static const empty = Settings(
     provider: 'gemini',
@@ -96,8 +106,14 @@ class Settings {
     model: '',
     userName: '',
     speak: true,
+    liveKey: '',
+    liveModel: defaultLiveModel,
+    voice: defaultVoice,
     updatedAt: 0,
   );
+
+  /// Canlı sohbette kullanılacak Gemini anahtarı.
+  String get liveApiKey => (provider == 'gemini' ? apiKey : liveKey).trim();
 
   Settings copyWith({
     String? provider,
@@ -105,6 +121,9 @@ class Settings {
     String? model,
     String? userName,
     bool? speak,
+    String? liveKey,
+    String? liveModel,
+    String? voice,
     int? updatedAt,
   }) =>
       Settings(
@@ -113,6 +132,9 @@ class Settings {
         model: model ?? this.model,
         userName: userName ?? this.userName,
         speak: speak ?? this.speak,
+        liveKey: liveKey ?? this.liveKey,
+        liveModel: liveModel ?? this.liveModel,
+        voice: voice ?? this.voice,
         updatedAt: updatedAt ?? this.updatedAt,
       );
 
@@ -122,17 +144,27 @@ class Settings {
         'model': model,
         'userName': userName,
         'speak': speak,
+        'liveKey': liveKey,
+        'liveModel': liveModel,
+        'voice': voice,
         'updatedAt': updatedAt,
       };
 
-  factory Settings.fromJson(Map<String, dynamic> j) => Settings(
-        provider: (j['provider'] as String?) ?? 'gemini',
-        apiKey: (j['apiKey'] as String?) ?? '',
-        model: (j['model'] as String?) ?? '',
-        userName: (j['userName'] as String?) ?? '',
-        speak: (j['speak'] as bool?) ?? true,
-        updatedAt: ((j['updatedAt'] as num?) ?? 0).toInt(),
-      );
+  factory Settings.fromJson(Map<String, dynamic> j) {
+    final lm = (j['liveModel'] as String?) ?? '';
+    final v = (j['voice'] as String?) ?? '';
+    return Settings(
+      provider: (j['provider'] as String?) ?? 'gemini',
+      apiKey: (j['apiKey'] as String?) ?? '',
+      model: (j['model'] as String?) ?? '',
+      userName: (j['userName'] as String?) ?? '',
+      speak: (j['speak'] as bool?) ?? true,
+      liveKey: (j['liveKey'] as String?) ?? '',
+      liveModel: lm.trim().isEmpty ? defaultLiveModel : lm,
+      voice: v.trim().isEmpty ? defaultVoice : v,
+      updatedAt: ((j['updatedAt'] as num?) ?? 0).toInt(),
+    );
+  }
 }
 
 /// Telefonun bağlandığı bilgisayarın adresi (QR'dan okunur).

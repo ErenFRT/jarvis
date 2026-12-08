@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 import 'actions.dart';
+import 'live.dart';
 import 'llm.dart';
 import 'models.dart';
 import 'storage.dart';
@@ -314,33 +315,129 @@ class JarvisController extends ChangeNotifier {
   }
 
   Future<void> _runAction(Map<String, dynamic> a) async {
+    final res = await _executeAction(a);
+    if (res.isNotEmpty) _notice(res);
+  }
+
+  /// Komutu çalıştırır (gerekirse diğer cihaza yollar) ve sonucunu döndürür.
+  Future<String> _executeAction(Map<String, dynamic> a) async {
     final type = '${a['type'] ?? ''}';
     if (type == 'remember') {
       final t = '${a['text'] ?? ''}'.trim();
-      if (t.isNotEmpty) addMemory(t);
-      return;
+      if (t.isEmpty) return '';
+      addMemory(t);
+      return 'Hafızaya eklendi: $t';
     }
     if (type == 'forget') {
       final q = '${a['text'] ?? ''}'.trim().toLowerCase();
-      if (q.isEmpty) return;
+      if (q.isEmpty) return '';
+      var n = 0;
       for (final m in activeMemory) {
-        if (m.text.toLowerCase().contains(q)) deleteMemory(m.id);
+        if (m.text.toLowerCase().contains(q)) {
+          deleteMemory(m.id);
+          n++;
+        }
       }
-      return;
+      return n > 0 ? '$n bilgi unutuldu.' : 'Hafızada böyle bir bilgi yok.';
     }
     var target = '${a['device'] ?? deviceName}';
     if (target != 'pc' && target != 'phone') target = deviceName;
-    if (target == deviceName) {
-      _notice(await LocalActions.run(a));
-      return;
-    }
+    if (target == deviceName) return LocalActions.run(a);
     if (!linked) {
-      _notice(target == 'pc'
+      return target == 'pc'
           ? 'Bilgisayar bağlı değil, komut gönderilemedi.'
-          : 'Telefon bağlı değil, komut gönderilemedi.');
-      return;
+          : 'Telefon bağlı değil, komut gönderilemedi.';
     }
     _broadcast({'type': 'action', 'action': a});
+    return target == 'pc' ? 'Komut bilgisayara gönderildi.' : 'Komut telefona gönderildi.';
+  }
+
+  // ---------------- Canlı sesli sohbet (Gemini Live) ----------------
+
+  bool get bargeIn => _store.getString('barge_in') == null
+      ? !isDesktop
+      : _store.getString('barge_in') == '1';
+
+  Future<void> setBargeIn(bool v) async {
+    await _store.setString('barge_in', v ? '1' : '0');
+    notifyListeners();
+  }
+
+  /// Canlı sohbet başlatılamıyorsa nedenini döndürür.
+  String? liveBlocker() {
+    if (settings.liveApiKey.isEmpty) {
+      return settings.provider == 'gemini'
+          ? "Canlı sohbet için Ayarlar'dan Gemini API anahtarını ekle."
+          : "Canlı sohbet Gemini ile çalışır. Ayarlar'a bir Gemini anahtarı ekle (ücretsiz).";
+    }
+    return null;
+  }
+
+  static Map<String, dynamic> _fn(
+      String name, String desc, Map<String, Map<String, dynamic>> props, List<String> required) {
+    return {
+      'name': name,
+      'description': desc,
+      'parameters': {
+        'type': 'OBJECT',
+        'properties': props,
+        if (required.isNotEmpty) 'required': required,
+      },
+    };
+  }
+
+  static const _deviceProp = {
+    'type': 'STRING',
+    'enum': ['pc', 'phone'],
+    'description': 'Komutun çalışacağı cihaz. Boş bırakılırsa şu anki cihaz.',
+  };
+
+  List<Map<String, dynamic>> _liveFunctions() => [
+        _fn('open_url', 'Bir web sitesini tarayıcıda açar.', {
+          'url': {'type': 'STRING', 'description': 'https:// ile başlayan adres'},
+          'device': _deviceProp,
+        }, ['url']),
+        _fn('search', 'Tarayıcıda Google araması açar.', {
+          'query': {'type': 'STRING'},
+          'device': _deviceProp,
+        }, ['query']),
+        _fn('open_app', 'Bilgisayarda bir uygulama açar (chrome, notepad, calc, explorer, spotify...).', {
+          'name': {'type': 'STRING'},
+          'device': _deviceProp,
+        }, ['name']),
+        _fn('set_alarm', 'Telefonda alarm kurar.', {
+          'hour': {'type': 'INTEGER'},
+          'minute': {'type': 'INTEGER'},
+          'label': {'type': 'STRING'},
+          'device': _deviceProp,
+        }, ['hour', 'minute']),
+        _fn('set_timer', 'Telefonda geri sayım zamanlayıcısı kurar.', {
+          'seconds': {'type': 'INTEGER'},
+          'label': {'type': 'STRING'},
+          'device': _deviceProp,
+        }, ['seconds']),
+        _fn('remember', 'Kullanıcı hakkında kalıcı bir bilgiyi hafızaya kaydeder.', {
+          'text': {'type': 'STRING'},
+        }, ['text']),
+        _fn('forget', 'Hafızadan bir bilgiyi siler.', {
+          'text': {'type': 'STRING', 'description': 'Silinecek bilginin geçtiği kelime(ler)'},
+        }, ['text']),
+      ];
+
+  LiveSession createLiveSession() {
+    return LiveSession(
+      apiKey: settings.liveApiKey,
+      model: settings.liveModel,
+      voice: settings.voice,
+      systemPrompt: _systemPrompt(live: true),
+      functionDeclarations: _liveFunctions(),
+      bargeIn: bargeIn,
+      onTool: (name, args) => _executeAction({...args, 'type': name}),
+      onTurn: (user, jarvis) {
+        if (user.isNotEmpty) _addMessage(ChatMessage.create('user', user, deviceName));
+        if (jarvis.isNotEmpty) _addMessage(ChatMessage.create('assistant', jarvis, deviceName));
+      },
+    );
   }
 
   static const _days = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
@@ -351,19 +448,30 @@ class JarvisController extends ChangeNotifier {
     return '${two(d.day)}.${two(d.month)}.${d.year} ${_days[d.weekday - 1]}, saat ${two(d.hour)}:${two(d.minute)}';
   }
 
-  String _systemPrompt() {
+  String _systemPrompt({bool live = false}) {
     final mem = activeMemory.map((m) => '- ${m.text}').join('\n');
     final other = isDesktop ? 'phone' : 'pc';
     final name = settings.userName.trim();
-    return '''
-Sen JARVIS'sin: kullanıcının kişisel yapay zeka asistanı. Kısa, net, samimi ve hafif esprili konuş. Varsayılan dilin Türkçe; kullanıcı başka dilde yazarsa o dilde cevap ver. Cevapların sesli okunacağı için markdown, emoji ve uzun listelerden kaçın.
+    final base = '''
+Sen JARVIS'sin: kullanıcının kişisel yapay zeka asistanı. Kısa, net, samimi ve hafif esprili konuş. Varsayılan dilin Türkçe; kullanıcı başka dilde konuşursa o dilde cevap ver. Cevapların sesli okunacağı için markdown, emoji ve uzun listelerden kaçın.
 ${name.isNotEmpty ? 'Kullanıcının adı: $name.' : ''}
 Şu an: ${_fmtNow()}.
 Çalıştığın cihaz: ${isDesktop ? 'bilgisayar (pc)' : 'telefon (phone)'}. ${linked ? 'Diğer cihaz ($other) bağlı, ona da komut gönderebilirsin.' : 'Diğer cihaz şu an bağlı değil.'}
 
 Kullanıcı hakkında bildiklerin:
 ${mem.isEmpty ? '(henüz bir şey yok)' : mem}
-
+''';
+    if (live) {
+      final recent = messages.length > 12 ? messages.sublist(messages.length - 12) : messages;
+      final hist = recent.map((m) => '${m.isUser ? 'Kullanıcı' : 'Jarvis'}: ${m.text}').join('\n');
+      return '''
+$base
+${hist.isEmpty ? '' : 'Son konuşmalarınız (bağlam için):\n$hist\n'}
+Bu bir sesli sohbet. Doğal ve akıcı konuş, cümlelerin kısa olsun. Bir iş yapman gerekiyorsa sana verilen araçları (fonksiyonları) çağır; güncel bilgi gerekiyorsa Google aramasını kullan. Kullanıcı hakkında kalıcı bir bilgi öğrenirsen remember aracıyla kaydet.
+''';
+    }
+    return '''
+$base
 Bir iş yapman gerekiyorsa cevabının sonuna bir veya birkaç komut ekle, her biri ayrı satırda:
 <action>{"type":"...", ...}</action>
 Kullanılabilir komutlar:

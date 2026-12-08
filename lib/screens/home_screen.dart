@@ -5,6 +5,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import '../controller.dart';
 import '../models.dart';
+import 'live_screen.dart';
 import 'pair_screen.dart';
 import 'scan_screen.dart';
 import 'settings_screen.dart';
@@ -108,6 +109,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ));
   }
 
+  void _openLive() {
+    final blocker = c.liveBlocker();
+    if (blocker != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(blocker),
+        action: SnackBarAction(label: 'Ayarlar', onPressed: _openSettings),
+      ));
+      return;
+    }
+    if (_listening) {
+      _stt.stop();
+      setState(() => _listening = false);
+    }
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiveScreen(c: c)));
+  }
+
   void _openSettings() {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => SettingsScreen(c: c)));
   }
@@ -174,6 +191,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
                   child: Row(
                     children: [
+                      IconButton.filled(
+                        tooltip: 'Canlı sesli sohbet',
+                        onPressed: _openLive,
+                        icon: const Icon(Icons.graphic_eq),
+                      ),
+                      const SizedBox(width: 4),
                       IconButton.filledTonal(
                         tooltip: 'Konuş',
                         onPressed: _toggleMic,
@@ -271,7 +294,7 @@ class _Empty extends StatelessWidget {
             const Text('Merhaba, ben Jarvis.', style: TextStyle(fontSize: 20)),
             const SizedBox(height: 8),
             const Text(
-              'Mikrofona bas ya da yaz. "Yarın 7\'de alarm kur", "bilgisayarda Chrome\'u aç" gibi şeyler isteyebilirsin.',
+              'Dalga simgesine basıp benimle canlı konuşabilir, mikrofona basabilir ya da yazabilirsin. "Yarın 7\'de alarm kur", "bilgisayarda Chrome\'u aç" gibi şeyler isteyebilirsin.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white60),
             ),

@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../controller.dart';
 import '../llm.dart';
+import '../models.dart';
 
 class SettingsScreen extends StatefulWidget {
   final JarvisController c;
@@ -18,7 +19,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _key;
   late final TextEditingController _model;
   late final TextEditingController _name;
+  late final TextEditingController _liveKey;
+  late final TextEditingController _liveModel;
+  late String _voice;
   bool _showKey = false;
+
+  static const _voices = {
+    'Charon': 'Charon (erkek, derin)',
+    'Orus': 'Orus (erkek, sakin)',
+    'Fenrir': 'Fenrir (erkek, enerjik)',
+    'Puck': 'Puck (erkek, neşeli)',
+    'Kore': 'Kore (kadın, net)',
+    'Aoede': 'Aoede (kadın, yumuşak)',
+    'Leda': 'Leda (kadın, genç)',
+    'Zephyr': 'Zephyr (kadın, parlak)',
+  };
 
   JarvisController get c => widget.c;
 
@@ -31,6 +46,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _key = TextEditingController(text: s.apiKey);
     _model = TextEditingController(text: s.model);
     _name = TextEditingController(text: s.userName);
+    _liveKey = TextEditingController(text: s.liveKey);
+    _liveModel = TextEditingController(text: s.liveModel);
+    _voice = _voices.containsKey(s.voice) ? s.voice : 'Charon';
   }
 
   @override
@@ -38,16 +56,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _key.dispose();
     _model.dispose();
     _name.dispose();
+    _liveKey.dispose();
+    _liveModel.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
+    final lm = _liveModel.text.trim();
     await c.saveSettings(c.settings.copyWith(
       provider: _provider,
       apiKey: _key.text.trim(),
       model: _model.text.trim(),
       userName: _name.text.trim(),
       speak: _speak,
+      liveKey: _liveKey.text.trim(),
+      liveModel: lm.isEmpty ? Settings.defaultLiveModel : lm,
+      voice: _voice,
     ));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -119,6 +143,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const Text(
               'Anahtar sadece bu cihazda ve eşleştiğin cihazlarda saklanır; başka hiçbir yere gönderilmez.',
               style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            const _Header('Canlı sesli sohbet'),
+            const Text(
+              'Gerçek zamanlı konuşma Gemini Live ile çalışır. Gemini anahtarı ücretsiz alınabilir.',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            if (_provider != 'gemini') ...[
+              TextField(
+                controller: _liveKey,
+                obscureText: !_showKey,
+                decoration: const InputDecoration(
+                  labelText: 'Gemini API anahtarı (canlı sohbet için)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => launchUrl(Uri.parse(Llm.keyUrls['gemini']!),
+                      mode: LaunchMode.externalApplication),
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: const Text('Ücretsiz Gemini anahtarı al'),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                const Text('Ses:  '),
+                DropdownButton<String>(
+                  value: _voice,
+                  items: _voices.entries
+                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _voice = v ?? 'Charon'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _liveModel,
+              decoration: const InputDecoration(
+                labelText: 'Canlı model',
+                hintText: Settings.defaultLiveModel,
+                border: OutlineInputBorder(),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Jarvis konuşurken sözünü kesebileyim'),
+              subtitle: const Text(
+                'Kulaklıkla açık bırak. Hoparlörde Jarvis kendi sesini duyup kendini kesiyorsa kapat. (Sadece bu cihaz için)',
+                style: TextStyle(fontSize: 12),
+              ),
+              value: c.bargeIn,
+              onChanged: (v) => c.setBargeIn(v),
             ),
             const _Header('Sen'),
             TextField(

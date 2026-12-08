@@ -107,6 +107,14 @@ class _LiveScreenState extends State<LiveScreen> {
                 const SizedBox(height: 28),
                 Text(_status(_s.state),
                     style: TextStyle(fontSize: 18, color: color, letterSpacing: 2)),
+                if (_s.lastLatencyMs != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Yanıt süresi: ${(_s.lastLatencyMs! / 1000).toStringAsFixed(1)} sn',
+                      style: const TextStyle(color: Colors.white38, fontSize: 12),
+                    ),
+                  ),
                 const SizedBox(height: 20),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 28),

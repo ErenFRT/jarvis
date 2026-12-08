@@ -47,6 +47,11 @@ class LiveSession extends ChangeNotifier {
   String jarvisText = '';
   double level = 0; // küre animasyonu için 0..1
 
+  /// Son turda: kullanıcı sustuktan sonra Jarvis'in sesi gelene kadar geçen süre (ms).
+  int? lastLatencyMs;
+  int _lastVoiceAt = 0;
+  bool _awaitingFirstAudio = true;
+
   final AudioRecorder _rec = AudioRecorder();
   WebSocket? _ws;
   StreamSubscription<Uint8List>? _micSub;
@@ -152,6 +157,14 @@ class LiveSession extends ChangeNotifier {
         {'functionDeclarations': functionDeclarations},
         {'googleSearch': <String, dynamic>{}},
       ],
+      'realtimeInputConfig': {
+        'automaticActivityDetection': {
+          'startOfSpeechSensitivity': 'START_SENSITIVITY_HIGH',
+          'endOfSpeechSensitivity': 'END_SENSITIVITY_HIGH',
+          'prefixPaddingMs': 100,
+          'silenceDurationMs': 500,
+        },
+      },
       'inputAudioTranscription': <String, dynamic>{},
       'outputAudioTranscription': <String, dynamic>{},
       'sessionResumption':
@@ -320,6 +333,10 @@ class LiveSession extends ChangeNotifier {
       final speaking = _now < _speakingUntil + 300;
       if (!speaking) {
         final l = _rms(chunk);
+        if (l > 0.12) {
+          _lastVoiceAt = _now;
+          _awaitingFirstAudio = true;
+        }
         if (l > level) {
           level = l;
           _notify();
@@ -338,6 +355,11 @@ class LiveSession extends ChangeNotifier {
 
   Future<void> _play(Uint8List pcm) async {
     if (_closing || pcm.isEmpty) return;
+    if (_awaitingFirstAudio && _lastVoiceAt > 0) {
+      _awaitingFirstAudio = false;
+      final lat = _now - _lastVoiceAt;
+      if (lat > 0 && lat < 30000) lastLatencyMs = lat;
+    }
     final ms = pcm.length ~/ 48; // 24 kHz * 2 bayt = 48 bayt/ms
     _speakingUntil = max(_speakingUntil, _now) + ms;
     final l = _rms(pcm);
@@ -352,7 +374,7 @@ class LiveSession extends ChangeNotifier {
           channels: Channels.mono,
           format: BufferType.s16le,
           bufferingType: BufferingType.released,
-          bufferingTimeNeeds: 0.25,
+          bufferingTimeNeeds: 0.1,
         );
         _src = src;
         SoLoud.instance.addAudioDataStream(src, pcm);

@@ -1015,6 +1015,20 @@ class JarvisController extends ChangeNotifier {
         }, ['text']),
       ];
 
+  static const _fallbackLiveModels = [
+    'gemini-3.8-live',
+    'gemini-3.1-flash-live-preview',
+    'gemini-2.5-flash-native-audio-preview-12-2025',
+  ];
+
+  List<String> _liveModelChain() {
+    final out = <String>[settings.liveModel];
+    for (final m in _fallbackLiveModels) {
+      if (!out.contains(m)) out.add(m);
+    }
+    return out;
+  }
+
   String _greetingPrompt() {
     final name = settings.userName.trim();
     return '(Sistem notu, kullanıcı söylemedi: Kullanıcı seninle sesli sohbeti şimdi açtı. '
@@ -1026,7 +1040,13 @@ class JarvisController extends ChangeNotifier {
     return LiveSession(
       greeting: greet ? _greetingPrompt() : '',
       apiKey: settings.liveApiKey,
-      model: settings.liveModel,
+      models: _liveModelChain(),
+      onModelWorked: (m) {
+        if (m != settings.liveModel) {
+          _notice('Canlı model $m olarak değiştirildi (öncekinin kotası yoktu).');
+          saveSettings(settings.copyWith(liveModel: m));
+        }
+      },
       voice: settings.voice,
       systemPrompt: _systemPrompt(live: true),
       functionDeclarations: _liveFunctions(),

@@ -85,7 +85,13 @@ const _liveEndpoint =
 /// Mikrofon 16 kHz PCM olarak gönderilir, Jarvis'in sesi 24 kHz PCM olarak çalınır.
 class LiveSession extends ChangeNotifier {
   final String apiKey;
-  final String model;
+  /// Denenecek canlı modeller (sırayla). Kota/erişim hatasında bir sonrakine geçilir.
+  final List<String> models;
+  int _modelIdx = 0;
+  String get model => models[_modelIdx];
+
+  /// Bir model çalıştığında çağrılır (ayarlara kaydetmek için).
+  final void Function(String model)? onModelWorked;
   final String voice;
   final String systemPrompt;
   final List<Map<String, dynamic>> functionDeclarations;
@@ -111,7 +117,8 @@ class LiveSession extends ChangeNotifier {
 
   LiveSession({
     required this.apiKey,
-    required this.model,
+    required this.models,
+    this.onModelWorked,
     required this.voice,
     required this.systemPrompt,
     required this.functionDeclarations,
@@ -290,11 +297,44 @@ class LiveSession extends ChangeNotifier {
     CrashGuard.log('Gemini bağlantısı kapandı: ${ws.closeCode} ${ws.closeReason ?? ''}');
     if (!_setupDone) {
       final reason = (ws.closeReason ?? '').trim();
+      final low = reason.toLowerCase();
+      final modelProblem = low.contains('quota') ||
+          low.contains('exceeded') ||
+          low.contains('exhausted') ||
+          low.contains('not found') ||
+          low.contains('not supported') ||
+          low.contains('unsupported') ||
+          low.contains('is not available') ||
+          low.contains('invalid argument') ||
+          low.contains('unknown name');
+      if (modelProblem && _modelIdx + 1 < models.length) {
+        final old = model;
+        _modelIdx++;
+        CrashGuard.log('Model geçişi: $old → $model ($reason)');
+        _switchModel();
+        return;
+      }
       _fail(reason.isEmpty
           ? 'Bağlantı reddedildi. Gemini anahtarını ve model adını kontrol et.'
-          : 'Gemini: $reason');
+          : low.contains('quota') || low.contains('exceeded')
+              ? 'Gemini kotası doldu (denenen modeller: ${models.take(_modelIdx + 1).join(', ')}). '
+                  'Kota Türkiye saatiyle 11:00\'de sıfırlanır ya da AI Studio\'da faturalandırmayı açabilirsin.'
+              : 'Gemini: $reason');
     } else {
       _reconnect();
+    }
+  }
+
+  /// Başka bir modelle yeniden bağlanır (mikrofon ve hoparlör açık kalır).
+  Future<void> _switchModel() async {
+    _ws = null;
+    _setupDone = false;
+    _resumeHandle = null;
+    _greeted = false;
+    try {
+      await _connect();
+    } catch (e) {
+      await _fail('Gemini\'ye bağlanılamadı: $e');
     }
   }
 
@@ -333,7 +373,8 @@ class LiveSession extends ChangeNotifier {
     }
 
     if (m.containsKey('setupComplete')) {
-      CrashGuard.log('Gemini bağlantısı hazır');
+      CrashGuard.log('Gemini bağlantısı hazır ($model)');
+      onModelWorked?.call(model);
       _setupDone = true;
       _set(LiveState.listening);
       if (!_greeted && greeting.isNotEmpty) {
@@ -518,28 +559,37 @@ class LiveSession extends ChangeNotifier {
       }
     }
     if (speaking && !bargeIn) return;
-    if (wakeMode) {
-      // Ses kapısı: sadece konuşma varken gönder (önceki ~0,5 sn ile birlikte).
-      final loud = _rms(chunk) > 0.04;
-      if (loud) {
-        if (_now > _gateUntil) {
-          for (final p in _preroll) {
-            _sendAudio(p);
-          }
-          _preroll.clear();
-        }
-        _gateUntil = _now + 2000;
-      }
+    // Ses kapısı: sadece konuşma varken gönder (öncesindeki ~0,5 sn ile birlikte).
+    // Sessizlikte Google'a ses gitmez, kota korunur.
+    final loud = _rms(chunk) > 0.04;
+    if (loud) {
       if (_now > _gateUntil) {
-        _preroll.add(chunk);
-        while (_preroll.length > 6) {
-          _preroll.removeAt(0);
+        for (final p in _preroll) {
+          _sendAudio(p);
         }
-        return;
+        _preroll.clear();
       }
+      _gateUntil = _now + 1800;
+      _gateOpen = true;
+    }
+    if (_now > _gateUntil) {
+      if (_gateOpen) {
+        // Konuşma bitti: Gemini'ye mikrofon akışının durduğunu bildir.
+        _gateOpen = false;
+        _send({
+          'realtimeInput': {'audioStreamEnd': true}
+        });
+      }
+      _preroll.add(chunk);
+      while (_preroll.length > 6) {
+        _preroll.removeAt(0);
+      }
+      return;
     }
     _sendAudio(chunk);
   }
+
+  bool _gateOpen = false;
 
   void _sendAudio(Uint8List chunk) {
     _send({

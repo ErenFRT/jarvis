@@ -98,9 +98,22 @@ class JarvisController extends ChangeNotifier {
     refreshWeather();
     _checkPreviousCrash();
     notifyListeners();
+    // Açılışta mikrofonu kendiliğinden aç (önceki açılışta çökme olduysa bu sefer açma).
+    if (autoListen && lastCrash == null && liveBlocker() == null) {
+      Future<void>.delayed(const Duration(milliseconds: 800), () {
+        if (live == null && !sleeping) toggleLive(greet: true);
+      });
+    }
   }
 
-  int get micMode => _store.getInt('mic_mode');
+  bool get autoListen => _store.getString('auto_listen') != '0';
+
+  Future<void> setAutoListen(bool v) async {
+    await _store.setString('auto_listen', v ? '1' : '0');
+    notifyListeners();
+  }
+
+  int get micMode => _store.getInt('mic_mode2');
 
   /// Önceki açılışta sesli sohbet çöktüyse kullanıcıya söyler ve gerekirse mikrofon ayarını değiştirir.
   void _checkPreviousCrash() {
@@ -111,14 +124,14 @@ class JarvisController extends ChangeNotifier {
     var msg = 'Önceki denemede sesli sohbet "$step" aşamasında kapandı.';
     if (step.startsWith('Mikrofon')) {
       final next = (micMode + 1) % micModes.length;
-      _store.setInt('mic_mode', next);
+      _store.setInt('mic_mode2', next);
       msg += ' Bu sefer farklı bir mikrofon ayarı (ayar ${next + 1}) deneyeceğim.';
     }
     Future<void>.delayed(const Duration(seconds: 1), () => _notice(msg));
   }
 
   Future<void> setMicMode(int m) async {
-    await _store.setInt('mic_mode', m);
+    await _store.setInt('mic_mode2', m);
     notifyListeners();
   }
 
@@ -656,7 +669,7 @@ class JarvisController extends ChangeNotifier {
   }
 
   /// Küreye dokununca: sesli sohbeti başlatır / durdurur.
-  Future<void> toggleLive() async {
+  Future<void> toggleLive({bool greet = true}) async {
     if (sleeping) {
       sleeping = false;
       notifyListeners();
@@ -673,7 +686,7 @@ class JarvisController extends ChangeNotifier {
       return;
     }
     await stopSpeaking();
-    final s = _createLiveSession();
+    final s = _createLiveSession(greet: greet);
     s.micMuted = micMuted;
     live = s;
     _lastLiveState = null;
@@ -764,8 +777,16 @@ class JarvisController extends ChangeNotifier {
         }, ['text']),
       ];
 
-  LiveSession _createLiveSession() {
+  String _greetingPrompt() {
+    final name = settings.userName.trim();
+    return '(Sistem notu, kullanıcı söylemedi: Kullanıcı seninle sesli sohbeti şimdi açtı. '
+        'Onu tek kısa cümleyle Türkçe selamla, örneğin "Merhaba${name.isNotEmpty ? ' $name' : ''}, ben Jarvis. '
+        'Nasıl yardımcı olabilirim?" Bu notu asla tekrar etme veya ondan bahsetme.)';
+  }
+
+  LiveSession _createLiveSession({bool greet = true}) {
     return LiveSession(
+      greeting: greet ? _greetingPrompt() : '',
       apiKey: settings.liveApiKey,
       model: settings.liveModel,
       voice: settings.voice,
@@ -802,7 +823,8 @@ class JarvisController extends ChangeNotifier {
       return '- ${two(d.day)}.${two(d.month)} ${two(d.hour)}:${two(d.minute)} ${r.text}';
     }).join('\n');
     final base = '''
-Sen JARVIS'sin: kullanıcının kişisel yapay zeka asistanı. Kısa, net, samimi ve hafif esprili konuş. Varsayılan dilin Türkçe; kullanıcı başka dilde konuşursa o dilde cevap ver. Cevapların sesli okunacağı için markdown, emoji ve uzun listelerden kaçın.
+Sen JARVIS'sin: kullanıcının kişisel yapay zeka asistanı. Kısa, net, samimi ve hafif esprili konuş. Cevapların sesli okunacağı için markdown, emoji ve uzun listelerden kaçın.
+DİL KURALI: Her seferinde kullanıcının son mesajı hangi dildeyse o dilde cevap ver. Türkçe konuşursa Türkçe, İngilizce konuşursa ("hi", "hello", "what's up" gibi) İngilizce, başka bir dilde konuşursa o dilde. Kullanıcı dil değiştirirse sen de hemen değiştir. Emin olamazsan Türkçe konuş.
 ${name.isNotEmpty ? 'Kullanıcının adı: $name.' : ''}
 Şu an: ${_fmtNow()}. Kullanıcının şehri: ${settings.city}.
 ${weather != null ? 'Hava: ${weather!.summary}' : ''}

@@ -205,15 +205,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: c.bargeIn,
               onChanged: (v) => c.setBargeIn(v),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Açılışta otomatik dinle'),
+              subtitle: const Text(
+                'Jarvis açılınca mikrofon kendiliğinden açılır ve seni selamlar. (Sadece bu cihaz için)',
+                style: TextStyle(fontSize: 12),
+              ),
+              value: c.autoListen,
+              onChanged: (v) => c.setAutoListen(v),
+            ),
+            if (c.isDesktop)
             Row(
               children: [
                 const Expanded(child: Text('Mikrofon ayarı')),
                 DropdownButton<int>(
                   value: c.micMode.clamp(0, 2),
                   items: const [
-                    DropdownMenuItem(value: 0, child: Text('1 · 16 kHz (varsayılan)')),
-                    DropdownMenuItem(value: 1, child: Text('2 · 48 kHz (uyumlu)')),
-                    DropdownMenuItem(value: 2, child: Text('3 · 44.1 kHz (uyumlu)')),
+                    DropdownMenuItem(value: 0, child: Text('1 · miniaudio (önerilen)')),
+                    DropdownMenuItem(value: 1, child: Text('2 · Windows MF 16 kHz')),
+                    DropdownMenuItem(value: 2, child: Text('3 · Windows MF 48 kHz')),
                   ],
                   onChanged: (v) => c.setMicMode(v ?? 0),
                 ),
@@ -311,7 +322,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton(
                 onPressed: () =>
                     launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
-                child: const Text('Jarvis v0.3.1 · Güncellemeleri GitHub\'da gör'),
+                child: const Text('Jarvis v0.3.2 · Güncellemeleri GitHub\'da gör'),
               ),
             ),
           ],

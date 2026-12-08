@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_recorder/flutter_recorder.dart' as fr;
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:record/record.dart';
 
@@ -37,12 +38,15 @@ class CrashGuard {
   }
 }
 
-/// Mikrofon ayarları: 0 = doğrudan 16 kHz mono; 1 = 48 kHz stereo + kendi dönüşümümüz;
-/// 2 = 44.1 kHz stereo + kendi dönüşümümüz.
+/// Bilgisayar mikrofon ayarları:
+/// 0 = miniaudio motoru, 16 kHz mono (varsayılan, ses çalmayla aynı motor)
+/// 1 = Windows Media Foundation, 16 kHz mono
+/// 2 = Windows Media Foundation, 48 kHz stereo + kendi dönüşümümüz
+/// Telefonda her zaman Android kaydedici (yankı engellemeli) kullanılır.
 const micModes = [
-  (rate: 16000, ch: 1),
-  (rate: 48000, ch: 2),
-  (rate: 44100, ch: 2),
+  (engine: 'miniaudio', rate: 16000, ch: 1),
+  (engine: 'mf', rate: 16000, ch: 1),
+  (engine: 'mf', rate: 48000, ch: 2),
 ];
 
 typedef LiveToolHandler = Future<String> Function(String name, Map<String, dynamic> args);
@@ -66,6 +70,10 @@ class LiveSession extends ChangeNotifier {
   final bool bargeIn;
   final int micMode;
 
+  /// Bağlanınca Jarvis'e söyletilecek ilk selam talimatı (boşsa selam yok).
+  final String greeting;
+  bool _greeted = false;
+
   /// Mikrofon kapalıyken ses gönderilmez (oturum açık kalır).
   bool micMuted = false;
 
@@ -79,6 +87,7 @@ class LiveSession extends ChangeNotifier {
     required this.onTurn,
     required this.bargeIn,
     this.micMode = 0,
+    this.greeting = '',
   });
 
   LiveState state = LiveState.idle;
@@ -92,7 +101,9 @@ class LiveSession extends ChangeNotifier {
   int _lastVoiceAt = 0;
   bool _awaitingFirstAudio = true;
 
-  final AudioRecorder _rec = AudioRecorder();
+  AudioRecorder? _rec; // sadece gerektiğinde oluşturulur
+  StreamSubscription<fr.AudioDataContainer>? _frSub;
+  bool _frStarted = false;
   WebSocket? _ws;
   StreamSubscription<Uint8List>? _micSub;
   Timer? _ticker;
@@ -131,14 +142,17 @@ class LiveSession extends ChangeNotifier {
       await _fail('Ses çıkışı başlatılamadı: $e');
       return;
     }
-    try {
-      if (!await _rec.hasPermission()) {
-        await _fail('Mikrofon izni verilmedi.');
+    if (Platform.isAndroid) {
+      try {
+        final r = _rec ??= AudioRecorder();
+        if (!await r.hasPermission()) {
+          await _fail('Mikrofon izni verilmedi.');
+          return;
+        }
+      } catch (e) {
+        await _fail('Mikrofona erişilemedi: $e');
         return;
       }
-    } catch (e) {
-      await _fail('Mikrofona erişilemedi: $e');
-      return;
     }
     try {
       await _connect();
@@ -264,6 +278,12 @@ class LiveSession extends ChangeNotifier {
     if (m.containsKey('setupComplete')) {
       _setupDone = true;
       _set(LiveState.listening);
+      if (!_greeted && greeting.isNotEmpty) {
+        _greeted = true;
+        _send({
+          'realtimeInput': {'text': greeting}
+        });
+      }
     }
 
     final sc = m['serverContent'];
@@ -360,48 +380,75 @@ class LiveSession extends ChangeNotifier {
   Uint8List _carry = Uint8List(0);
 
   Future<void> _startMic() async {
+    if (Platform.isAndroid) {
+      CrashGuard.mark('Mikrofon başlatılırken (telefon)');
+      final r = _rec ??= AudioRecorder();
+      final stream = await r.startStream(const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+        echoCancel: true,
+        noiseSuppress: true,
+        autoGain: true,
+        androidConfig: AndroidRecordConfig(
+          audioSource: AndroidAudioSource.voiceCommunication,
+          audioManagerMode: AudioManagerMode.modeInCommunication,
+          speakerphone: true,
+        ),
+      ));
+      _micSub = stream.listen((raw) => _onMic(raw, 16000, 1));
+      return;
+    }
+
     final mode = micModes[micMode.clamp(0, micModes.length - 1)];
-    final android = Platform.isAndroid;
     CrashGuard.mark('Mikrofon başlatılırken (ayar ${micMode + 1})');
-    final stream = await _rec.startStream(RecordConfig(
-      encoder: AudioEncoder.pcm16bits,
-      sampleRate: mode.rate,
-      numChannels: mode.ch,
-      echoCancel: android,
-      noiseSuppress: android,
-      autoGain: android,
-      androidConfig: const AndroidRecordConfig(
-        audioSource: AndroidAudioSource.voiceCommunication,
-        audioManagerMode: AudioManagerMode.modeInCommunication,
-        speakerphone: true,
-      ),
-    ));
+    if (mode.engine == 'miniaudio') {
+      final rec = fr.Recorder.instance;
+      await rec.init(
+        format: fr.PCMFormat.s16le,
+        sampleRate: mode.rate,
+        channels: mode.ch == 1 ? fr.RecorderChannels.mono : fr.RecorderChannels.stereo,
+      );
+      _frStarted = true;
+      rec.start();
+      _frSub = rec.uint8ListStream.listen((d) => _onMic(d.rawData, mode.rate, mode.ch));
+      rec.startStreamingData();
+    } else {
+      final r = _rec ??= AudioRecorder();
+      final stream = await r.startStream(RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: mode.rate,
+        numChannels: mode.ch,
+      ));
+      _micSub = stream.listen((raw) => _onMic(raw, mode.rate, mode.ch));
+    }
     CrashGuard.mark('Mikrofondan ilk ses beklenirken (ayar ${micMode + 1})');
-    _micSub = stream.listen((raw) {
-      if (!_micOk) {
-        _micOk = true;
-        CrashGuard.mark('Sohbet sırasında');
+  }
+
+  void _onMic(Uint8List raw, int rate, int ch) {
+    if (!_micOk) {
+      _micOk = true;
+      CrashGuard.mark('Sohbet sırasında');
+    }
+    final chunk = (rate == 16000 && ch == 1) ? raw : _toMono16k(raw, rate, ch);
+    if (_ws == null || !_setupDone || chunk.isEmpty || micMuted) return;
+    final speaking = _now < _speakingUntil + 300;
+    if (!speaking) {
+      final l = _rms(chunk);
+      if (l > 0.12) {
+        _lastVoiceAt = _now;
+        _awaitingFirstAudio = true;
       }
-      final chunk = (mode.rate == 16000 && mode.ch == 1) ? raw : _toMono16k(raw, mode.rate, mode.ch);
-      if (_ws == null || !_setupDone || chunk.isEmpty || micMuted) return;
-      final speaking = _now < _speakingUntil + 300;
-      if (!speaking) {
-        final l = _rms(chunk);
-        if (l > 0.12) {
-          _lastVoiceAt = _now;
-          _awaitingFirstAudio = true;
-        }
-        if (l > level) {
-          level = l;
-          _notify();
-        }
+      if (l > level) {
+        level = l;
+        _notify();
       }
-      if (speaking && !bargeIn) return;
-      _send({
-        'realtimeInput': {
-          'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'}
-        }
-      });
+    }
+    if (speaking && !bargeIn) return;
+    _send({
+      'realtimeInput': {
+        'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'}
+      }
     });
   }
 
@@ -518,8 +565,17 @@ class LiveSession extends ChangeNotifier {
     await _micSub?.cancel();
     _micSub = null;
     try {
-      await _rec.stop();
+      await _rec?.stop();
     } catch (_) {}
+    await _frSub?.cancel();
+    _frSub = null;
+    if (_frStarted) {
+      _frStarted = false;
+      try {
+        fr.Recorder.instance.stopStreamingData();
+        fr.Recorder.instance.deinit();
+      } catch (_) {}
+    }
     await _stopPlayback();
     final ws = _ws;
     _ws = null;
@@ -549,7 +605,7 @@ class LiveSession extends ChangeNotifier {
     _disposed = true;
     _cleanup().whenComplete(() {
       try {
-        _rec.dispose();
+        _rec?.dispose();
       } catch (_) {}
     });
     super.dispose();
